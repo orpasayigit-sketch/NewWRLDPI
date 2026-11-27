@@ -1,0 +1,109 @@
+# NewWRLDDPI
+
+**Türkçe** · Windows için açık kaynaklı, sade bir **DPI (Derin Paket İnceleme) engel aşma aracı.**
+
+İnternet servis sağlayıcılarının (Turkcell/Superonline, Türk Telekom/TTNET, Vodafone, Turknet)
+**SNI/Host tabanlı** engellemelerini, giden TLS/HTTP istek paketlerini birden fazla geçerli TCP
+segmentine **bölerek** aşmayı hedefler. Böylece "paketin tek başına içinde sunucu adını arayan"
+basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurulabilir.
+
+> Amaç; Discord, Roblox gibi **meşru servislere erişimdeki sansürü aşmaktır.** Bu araç trafiği
+> şifrelemez, kimliğinizi gizlemez ve bir VPN/proxy değildir; yalnızca TCP akış sınırlarını
+> yeniden çizer. GoodbyeDPI, zapret gibi araçlarla aynı sınıfta, **zararsız** bir tekniktir.
+
+---
+
+## Özellikler
+
+- **Grafik arayüz (GUI)** — sağlayıcı seç, başlat/durdur, canlı günlük.
+- **Üç çalışma modu:**
+  1. **Arayüz (varsayılan):** `NewWRLDDPI.exe`
+  2. **Arka planda tek sefer (penceresiz):** `NewWRLDDPI.exe --background`
+  3. **Windows servisi (açılışta otomatik):** `--install-service` / `--uninstall-service`
+- **Hazır ISP profilleri:** Genel, Turkcell, Türk Telekom, Vodafone, Turknet.
+- **SNI farkında bölme** — TLS ClientHello içindeki sunucu adının tam üzerinden böler;
+  bulunamazsa sabit pozisyonlara (örn. `1`) düşer.
+- **Opsiyonel DNS değiştirme** — DNS zehirlemesi tabanlı engeller için (1.1.1.1 / 8.8.8.8 / 9.9.9.9),
+  tamamen geri alınabilir.
+- **Bağımlılık yok** — Windows ile gelen .NET Framework 4.x ile derlenir; harici paket gerekmez.
+
+---
+
+## Nasıl çalışır?
+
+1. [WinDivert](https://github.com/basil00/WinDivert) ile yalnızca şu paketler yakalanır:
+   `outbound and tcp and tcp.PayloadLength > 0 and (tcp.DstPort == 80 or 443)`.
+2. Paket TLS ClientHello / HTTP isteği ise, yük içinde bir veya birkaç pozisyonda **bölünür.**
+3. Her parça; IP toplam uzunluğu ve TCP sıra numarası düzeltilip, sağlama toplamları
+   WinDivert yardımcısıyla yeniden hesaplanarak **ayrı birer geçerli TCP segmenti** olarak gönderilir.
+4. Sunucu bunları standart TCP ile sorunsuz birleştirir; arada duran DPI ise ilk segmentte
+   tam alan adını göremediği için eşleşmeyi kaçırır.
+
+> Hiçbir içerik sahtelenmez — yalnızca segment sınırları değişir.
+
+---
+
+## Derleme (.NET SDK gerekmez)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+
+Çıktı: `build\NewWRLDDPI.exe` + `WinDivert.dll` + `WinDivert64.sys`.
+Betik, Windows'ta hazır bulunan C# derleyicisini
+(`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`) kullanır.
+
+## Çalıştırma
+
+`build` klasöründeki **`NewWRLDDPI.exe` dosyasına sağ tık → Yönetici olarak çalıştır.**
+(WinDivert sürücüsü yönetici hakkı ister; uygulama bunu manifest ile talep eder.)
+
+```powershell
+# Arka planda, penceresiz
+.\NewWRLDDPI.exe --background
+
+# Servis olarak kur / kaldır
+.\NewWRLDDPI.exe --install-service
+.\NewWRLDDPI.exe --uninstall-service
+```
+
+### Komut satırı seçenekleri
+
+| Argüman | Açıklama |
+|---|---|
+| *(yok)* | Grafik arayüzü açar |
+| `--background` | Penceresiz çalışır (Görev Yöneticisi'nden sonlandırılana kadar) |
+| `--service` | Windows servisi olarak çalışır (SCM çağırır) |
+| `--install-service` / `--uninstall-service` | Servisi kurar / kaldırır |
+| `--set-dns <ip>` / `--reset-dns` | DNS sunucusunu ayarlar / otomatiğe döndürür |
+| `--help` | Yardım |
+
+Ayarlar `build\config.ini` dosyasında saklanır (profil, bölme pozisyonları, DNS tercihi).
+
+---
+
+## Sorun giderme
+
+| Belirti | Çözüm |
+|---|---|
+| **Erişim engellendi (5)** | Programı **Yönetici** olarak çalıştırın. |
+| **Sürücü dosyası bulunamadı (2)** | `WinDivert.dll` ve `WinDivert64.sys` exe ile aynı klasörde olmalı. |
+| **Base Filtering Engine devre dışı (1753)** | `services.msc` → **Base Filtering Engine** servisini başlatın. |
+| **Sürücü engellendi (1275)** | Güvenlik yazılımı WinDivert'i engelliyor; istisna ekleyin. |
+| **"Uygulama Denetimi ilkesi engelledi"** | Makinede WDAC/AppLocker imzasız exe'yi engelliyor. Exe'yi imzalayın veya ilkeye istisna ekleyin. |
+| Bir site hâlâ açılmıyor | Profili değiştirin ya da bölme pozisyonunu deneyin (örn. `1`, `1,3`, `2`). |
+
+---
+
+## Yasal uyarı
+
+Bu araç; kullanıcının **kendi internet bağlantısı** üzerinde, erişim hakkı olan servislere
+erişimdeki teknik engelleri aşmak için sağlanmıştır. Bulunduğunuz ülkenin ve sağlayıcınızın
+kullanım şartlarına uymak kullanıcının sorumluluğundadır. Yazar, kötüye kullanımdan sorumlu değildir.
+
+## Lisans
+
+- Bu projenin kaynak kodu: **MIT** (bkz. [LICENSE](LICENSE)).
+- Birlikte dağıtılan **WinDivert** (`native/`): **LGPLv3 / GPLv2** — Basil00
+  (bkz. [native/LICENSE-WinDivert.txt](native/LICENSE-WinDivert.txt)).
+  WinDivert değiştirilmeden, resmî 2.2.2 sürümünden olduğu gibi kullanılır.

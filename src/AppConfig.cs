@@ -1,0 +1,89 @@
+// NewWRLDDPI - Basit ayar saklama (harici bagimlilik olmadan)
+// Ayarlar exe yanindaki config.ini dosyasinda anahtar=deger olarak tutulur.
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace NewWRLDDPI
+{
+    internal sealed class AppConfig
+    {
+        public string Profile = "Genel";
+        public string SplitPositions = "1";   // virgulle ayrilmis
+        public bool OnlyHandshake = true;
+        public bool SetDnsOnStart = false;
+        public string DnsPrimary = "1.1.1.1";
+        public string DnsSecondary = "8.8.8.8";
+
+        private static string Path
+        {
+            get { return System.IO.Path.Combine(AppContextDir(), "config.ini"); }
+        }
+
+        public static string AppContextDir()
+        {
+            return System.IO.Path.GetDirectoryName(
+                System.Reflection.Assembly.GetExecutingAssembly().Location);
+        }
+
+        public static AppConfig Load()
+        {
+            var c = new AppConfig();
+            try
+            {
+                if (!File.Exists(Path)) return c;
+                var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var line in File.ReadAllLines(Path))
+                {
+                    var t = line.Trim();
+                    if (t.Length == 0 || t[0] == '#' || t[0] == ';') continue;
+                    int eq = t.IndexOf('=');
+                    if (eq <= 0) continue;
+                    map[t.Substring(0, eq).Trim()] = t.Substring(eq + 1).Trim();
+                }
+                string s;
+                if (map.TryGetValue("profile", out s)) c.Profile = s;
+                if (map.TryGetValue("split", out s)) c.SplitPositions = s;
+                if (map.TryGetValue("only_handshake", out s)) c.OnlyHandshake = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
+                if (map.TryGetValue("set_dns", out s)) c.SetDnsOnStart = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
+                if (map.TryGetValue("dns1", out s)) c.DnsPrimary = s;
+                if (map.TryGetValue("dns2", out s)) c.DnsSecondary = s;
+            }
+            catch { }
+            return c;
+        }
+
+        public void Save()
+        {
+            try
+            {
+                var lines = new List<string>
+                {
+                    "# NewWRLDDPI ayar dosyasi",
+                    "profile=" + Profile,
+                    "split=" + SplitPositions,
+                    "only_handshake=" + (OnlyHandshake ? "1" : "0"),
+                    "set_dns=" + (SetDnsOnStart ? "1" : "0"),
+                    "dns1=" + DnsPrimary,
+                    "dns2=" + DnsSecondary
+                };
+                File.WriteAllLines(Path, lines);
+            }
+            catch { }
+        }
+
+        public EngineOptions ToEngineOptions()
+        {
+            var o = EngineOptions.ForProfile(Profile);
+            o.OnlyHandshake = OnlyHandshake;
+            var pos = new List<int>();
+            foreach (var part in (SplitPositions ?? "").Split(','))
+            {
+                int v;
+                if (int.TryParse(part.Trim(), out v) && v > 0) pos.Add(v);
+            }
+            if (pos.Count > 0) o.FixedSplitPositions = pos;
+            return o;
+        }
+    }
+}

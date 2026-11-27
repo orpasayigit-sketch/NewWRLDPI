@@ -1,0 +1,20 @@
+# Derleme ciktilari
+build/
+*.exe
+*.pdb
+*.user
+*.suo
+
+# WinDivert surucu ciktida uretilir; kaynak kopya native/ icinde tutulur
+build/WinDivert.dll
+build/WinDivert64.sys
+
+# Ayar dosyasi (kullaniciya ozel)
+config.ini
+
+# Editor
+.vs/
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini

@@ -1,0 +1,28 @@
+name: build
+
+# NewWRLDDPI'yi Windows uzerinde, .NET Framework csc.exe ile derler
+# ve uretilen exe'yi yapi (artifact) olarak yukler.
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Derle (csc.exe)
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File build.ps1
+
+      - name: Yapiyi yukle
+        uses: actions/upload-artifact@v4
+        with:
+          name: NewWRLDDPI
+          path: |
+            build/NewWRLDDPI.exe
+            build/WinDivert.dll
+            build/WinDivert64.sys
