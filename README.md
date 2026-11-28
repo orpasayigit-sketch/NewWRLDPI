@@ -37,6 +37,20 @@ basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurul
 
 ---
 
+## ⚠️ Önce DNS (çoğu engelin asıl sebebi)
+
+Türkiye'de Discord/Roblox engelinin **büyük kısmı DNS kaçırmasıdır:** ISP, `discord.com`
+gibi alan adlarını sahte bir IP'ye (ör. `195.175.254.2`) yönlendirir ve düz DNS (port 53)
+sorgularını da keser. Bu yüzden sadece paket bölme yetmez — **DNS'i şifreli (DoH) yapmak gerekir.**
+
+Tek komutla (yönetici gerekmez, kendisi sorar):
+```powershell
+powershell -ExecutionPolicy Bypass -File dns-doh.ps1
+```
+Bu, Windows 11'in yerleşik DoH desteğini açar; DNS artık Cloudflare/Google'a **şifreli** gider,
+ISP göremez. Geri almak için `dns-doh.ps1 -Reset`. (GUI'deki "DNS değiştir" seçeneği de artık
+DoH kullanır.) Ardından uygulamaları tepsiden tamamen kapatıp yeniden açın.
+
 ## Nasıl çalışır?
 
 1. [WinDivert](https://github.com/basil00/WinDivert) ile yalnızca şu paketler yakalanır:
