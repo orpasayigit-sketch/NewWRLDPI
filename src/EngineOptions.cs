@@ -1,8 +1,8 @@
-// NewWRLDDPI - Motor ayarlari ve ISP profilleri
+// NewWRLDPI - Motor ayarlari ve ISP profilleri
 using System;
 using System.Collections.Generic;
 
-namespace NewWRLDDPI
+namespace NewWRLDPI
 {
     // Bolme pozisyonunun nasil secilecegi.
     internal enum SplitMode

@@ -1,4 +1,4 @@
-# NewWRLDDPI - DNS-over-HTTPS (DoH) duzeltmesi
+# NewWRLDPI - DNS-over-HTTPS (DoH) duzeltmesi
 # ----------------------------------------------------------------------------
 # Turkiye'de Discord/Roblox engeli buyuk olcude DNS KACIRMASI ile yapilir:
 # ISP, discord.com/roblox.com gibi alan adlarini sahte bir IP'ye (orn.

@@ -1,9 +1,9 @@
-// NewWRLDDPI - Grafik arayuz (WinForms)
+// NewWRLDPI - Grafik arayuz (WinForms)
 using System;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace NewWRLDDPI
+namespace NewWRLDPI
 {
     internal sealed class MainForm : Form
     {
@@ -31,7 +31,7 @@ namespace NewWRLDDPI
 
         private void BuildUi()
         {
-            Text = "NewWRLDDPI — DPI Engel Asma Araci";
+            Text = "NewWRLDPI — DPI Engel Asma Araci";
             Size = new Size(640, 640);
             MinimumSize = new Size(560, 560);
             StartPosition = FormStartPosition.CenterScreen;
@@ -141,7 +141,7 @@ namespace NewWRLDDPI
             Controls.Add(_log);
 
             FormClosing += (s, e) => { SaveUiToConfig(); StopEngine(); };
-            AppendLog("NewWRLDDPI hazır. Sağlayıcınızı seçip 'Başlat'a basın.");
+            AppendLog("NewWRLDPI hazır. Sağlayıcınızı seçip 'Başlat'a basın.");
             AppendLog("Not: Program Yönetici hakları ile çalışmalıdır.");
         }
 
@@ -262,7 +262,7 @@ namespace NewWRLDDPI
                 System.Diagnostics.Process.Start(psi);
                 AppendLog("Arka plan süreci başlatıldı. Bu pencereyi kapatabilirsiniz.");
                 MessageBox.Show("Arka planda (penceresiz) çalışmaya başladı.\n" +
-                    "Durdurmak için Görev Yöneticisi'nden NewWRLDDPI'yi sonlandırın.",
+                    "Durdurmak için Görev Yöneticisi'nden NewWRLDPI'yi sonlandırın.",
                     "Arka plan", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex) { AppendLog("Arka plan başlatılamadı: " + ex.Message); }

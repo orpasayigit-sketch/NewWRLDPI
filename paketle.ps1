@@ -1,5 +1,5 @@
-# NewWRLDDPI - Dagitim paketi olustur
-# Derler ve tek bir temiz klasor (dist\NewWRLDDPI) + zip uretir.
+# NewWRLDPI - Dagitim paketi olustur
+# Derler ve tek bir temiz klasor (dist\NewWRLDPI) + zip uretir.
 # Kullanim:  powershell -ExecutionPolicy Bypass -File paketle.ps1 [-Version 1.0.0]
 param([string]$Version = "1.0.0")
 
@@ -13,12 +13,12 @@ if ($LASTEXITCODE -ne 0) { throw "Derleme basarisiz." }
 
 # 2) Temiz dagitim klasoru
 $dist = Join-Path $root "dist"
-$pkg  = Join-Path $dist "NewWRLDDPI"
+$pkg  = Join-Path $dist "NewWRLDPI"
 if (Test-Path $pkg) { Remove-Item $pkg -Recurse -Force }
 New-Item -ItemType Directory -Force $pkg | Out-Null
 
 # 3) Gerekli dosyalari kopyala (tek klasor)
-Copy-Item (Join-Path $root "build\NewWRLDDPI.exe")   $pkg -Force
+Copy-Item (Join-Path $root "build\NewWRLDPI.exe")   $pkg -Force
 Copy-Item (Join-Path $root "native\x64\WinDivert.dll")   $pkg -Force
 Copy-Item (Join-Path $root "native\x64\WinDivert64.sys") $pkg -Force
 Copy-Item (Join-Path $root "dns-doh.ps1")            $pkg -Force
@@ -27,11 +27,11 @@ Copy-Item (Join-Path $root "LICENSE")                (Join-Path $pkg "LICENSE.tx
 
 # 4) Kullanim notu
 @"
-NewWRLDDPI $Version - DPI/DNS Engel Asma Araci (Windows x64)
+NewWRLDPI $Version - DPI/DNS Engel Asma Araci (Windows x64)
 ============================================================
 
 KURULUM/CALISTIRMA
-  1) NewWRLDDPI.exe dosyasina SAG TIK -> "Yonetici olarak calistir".
+  1) NewWRLDPI.exe dosyasina SAG TIK -> "Yonetici olarak calistir".
   2) Internet saglayicinizi secin (Turk Telekom, Turkcell, Vodafone, Turknet).
   3) Asagidaki seceneklerden birini kullanin:
        - "Baslat"            : simdi koruma baslat (pencere acikken).
@@ -47,14 +47,14 @@ DNS'I AYRICA DUZELTMEK ISTERSENIZ (opsiyonel)
 
 GEREKSINIM
   - Windows 10/11 x64, Yonetici haklari.
-  - NewWRLDDPI.exe, WinDivert.dll ve WinDivert64.sys ayni klasorde olmali.
+  - NewWRLDPI.exe, WinDivert.dll ve WinDivert64.sys ayni klasorde olmali.
 
-Lisans: NewWRLDDPI MIT (LICENSE.txt). WinDivert LGPL/GPL (LICENSE-WinDivert.txt).
-Kaynak: https://github.com/orpasayigit-sketch/NewWRLDDPI
+Lisans: NewWRLDPI MIT (LICENSE.txt). WinDivert LGPL/GPL (LICENSE-WinDivert.txt).
+Kaynak: https://github.com/orpasayigit-sketch/NewWRLDPI
 "@ | Set-Content -Path (Join-Path $pkg "OKU.txt") -Encoding UTF8
 
 # 5) Zip
-$zip = Join-Path $dist ("NewWRLDDPI-v$Version-win-x64.zip")
+$zip = Join-Path $dist ("NewWRLDPI-v$Version-win-x64.zip")
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path $pkg -DestinationPath $zip -Force
 

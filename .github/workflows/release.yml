@@ -40,25 +40,25 @@ jobs:
       - name: Release olustur ve zip yukle
         uses: softprops/action-gh-release@v2
         with:
-          name: NewWRLDDPI v${{ steps.ver.outputs.version }}
+          name: NewWRLDPI v${{ steps.ver.outputs.version }}
           tag_name: ${{ github.ref_name }}
           draft: false
           prerelease: false
-          files: dist/NewWRLDDPI-v${{ steps.ver.outputs.version }}-win-x64.zip
+          files: dist/NewWRLDPI-v${{ steps.ver.outputs.version }}-win-x64.zip
           body: |
-            ## NewWRLDDPI v${{ steps.ver.outputs.version }}
+            ## NewWRLDPI v${{ steps.ver.outputs.version }}
 
             Windows x64 için DPI/DNS engel aşma aracı. Discord, Roblox gibi
             engellenen servislere erişimi yeniden sağlar.
 
             ### Kurulum
-            1. Aşağıdaki `NewWRLDDPI-v${{ steps.ver.outputs.version }}-win-x64.zip` dosyasını indirin ve açın.
-            2. `NewWRLDDPI.exe`'ye **sağ tık → Yönetici olarak çalıştır**.
+            1. Aşağıdaki `NewWRLDPI-v${{ steps.ver.outputs.version }}-win-x64.zip` dosyasını indirin ve açın.
+            2. `NewWRLDPI.exe`'ye **sağ tık → Yönetici olarak çalıştır**.
             3. Sağlayıcınızı seçin ve **"Servis olarak kur"** (otomatik başlar) ya da
                **"Arka planda çalıştır"** deyin. "DNS'i şifrele (DoH)" açık kalsın.
 
             ### İçerik
-            - `NewWRLDDPI.exe` — kontrol paneli (servis / arka plan / DNS-DoH)
+            - `NewWRLDPI.exe` — kontrol paneli (servis / arka plan / DNS-DoH)
             - `WinDivert.dll`, `WinDivert64.sys` — imzalı sürücü (LGPL/GPL)
             - `dns-doh.ps1`, `OKU.txt`
 

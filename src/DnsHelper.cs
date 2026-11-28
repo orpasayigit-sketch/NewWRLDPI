@@ -1,4 +1,4 @@
-// NewWRLDDPI - DNS yardimcisi (opsiyonel)
+// NewWRLDPI - DNS yardimcisi (opsiyonel)
 //
 // Bazi engellemeler DNS zehirlemesine dayanir. Bu yardimci, aktif ag
 // baglantilarinin DNS sunucusunu secilen bir cozumleyiciye ayarlar veya
@@ -7,7 +7,7 @@ using System;
 using System.Diagnostics;
 using System.Text;
 
-namespace NewWRLDDPI
+namespace NewWRLDPI
 {
     internal static class DnsHelper
     {

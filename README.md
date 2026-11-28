@@ -1,4 +1,4 @@
-# NewWRLDDPI
+# NewWRLDPI
 
 **Türkçe** · Windows için açık kaynaklı, sade bir **DPI (Derin Paket İnceleme) engel aşma aracı.**
 
@@ -17,8 +17,8 @@ basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurul
 
 - **Grafik arayüz (GUI)** — sağlayıcı seç, başlat/durdur, canlı günlük.
 - **Üç çalışma modu:**
-  1. **Arayüz (varsayılan):** `NewWRLDDPI.exe`
-  2. **Arka planda tek sefer (penceresiz):** `NewWRLDDPI.exe --background`
+  1. **Arayüz (varsayılan):** `NewWRLDPI.exe`
+  2. **Arka planda tek sefer (penceresiz):** `NewWRLDPI.exe --background`
   3. **Windows servisi (açılışta otomatik):** `--install-service` / `--uninstall-service`
 - **Hazır ISP profilleri:** Genel, Turkcell, Türk Telekom, Vodafone, Turknet.
 - **SNI farkında bölme** — TLS ClientHello içindeki sunucu adının tam üzerinden böler;
@@ -71,22 +71,22 @@ DoH kullanır.) Ardından uygulamaları tepsiden tamamen kapatıp yeniden açın
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-Çıktı: `build\NewWRLDDPI.exe` + `WinDivert.dll` + `WinDivert64.sys`.
+Çıktı: `build\NewWRLDPI.exe` + `WinDivert.dll` + `WinDivert64.sys`.
 Betik, Windows'ta hazır bulunan C# derleyicisini
 (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`) kullanır.
 
 ## Çalıştırma
 
-`build` klasöründeki **`NewWRLDDPI.exe` dosyasına sağ tık → Yönetici olarak çalıştır.**
+`build` klasöründeki **`NewWRLDPI.exe` dosyasına sağ tık → Yönetici olarak çalıştır.**
 (WinDivert sürücüsü yönetici hakkı ister; uygulama bunu manifest ile talep eder.)
 
 ```powershell
 # Arka planda, penceresiz
-.\NewWRLDDPI.exe --background
+.\NewWRLDPI.exe --background
 
 # Servis olarak kur / kaldır
-.\NewWRLDDPI.exe --install-service
-.\NewWRLDDPI.exe --uninstall-service
+.\NewWRLDPI.exe --install-service
+.\NewWRLDPI.exe --uninstall-service
 ```
 
 ### Komut satırı seçenekleri

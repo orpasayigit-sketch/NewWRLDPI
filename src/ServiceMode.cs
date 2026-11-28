@@ -1,14 +1,14 @@
-// NewWRLDDPI - Windows Servis modu ve servis kurulum yardimcisi
+// NewWRLDPI - Windows Servis modu ve servis kurulum yardimcisi
 using System;
 using System.Diagnostics;
 using System.ServiceProcess;
 
-namespace NewWRLDDPI
+namespace NewWRLDPI
 {
     // Servis olarak calisirken motoru baslatan/durduran barindirici.
     internal sealed class DpiService : ServiceBase
     {
-        public const string SERVICE_NAME = "NewWRLDDPI";
+        public const string SERVICE_NAME = "NewWRLDPI";
         private DpiEngine _engine;
 
         public DpiService()
@@ -94,7 +94,7 @@ namespace NewWRLDDPI
             // binPath, --service argumani ile exe'yi isaret eder. Ic tirnaklar kacisli.
             string bin = "\\\"" + ExePath + "\\\" --service";
             string name = DpiService.SERVICE_NAME;
-            RunSc("create " + name + " binPath= \"" + bin + "\" start= auto DisplayName= \"NewWRLDDPI DPI Engel Asma\"");
+            RunSc("create " + name + " binPath= \"" + bin + "\" start= auto DisplayName= \"NewWRLDPI DPI Engel Asma\"");
             RunSc("description " + name + " \"Giden TLS/HTTP istek paketlerini bolerek DPI engellemesini asar.\"");
             string start = RunSc("start " + name);
             return "Servis kuruldu ve baslatildi.\n" + start;

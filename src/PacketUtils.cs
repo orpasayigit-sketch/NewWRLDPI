@@ -1,4 +1,4 @@
-// NewWRLDDPI - Paket ayristirma ve TCP segment bolme yardimcilari
+// NewWRLDPI - Paket ayristirma ve TCP segment bolme yardimcilari
 //
 // Bu dosyanin tek islevi: yakalanan giden bir TCP segmentini, icerigi
 // degistirmeden birden fazla gecerli TCP segmentine bolmek. Alici taraf
@@ -12,7 +12,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace NewWRLDDPI
+namespace NewWRLDPI
 {
     // Yakalanan paketin ayristirilmis gorunumu.
     internal struct ParsedPacket

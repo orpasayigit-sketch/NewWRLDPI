@@ -1,10 +1,10 @@
-// NewWRLDDPI - Basit ayar saklama (harici bagimlilik olmadan)
+// NewWRLDPI - Basit ayar saklama (harici bagimlilik olmadan)
 // Ayarlar exe yanindaki config.ini dosyasinda anahtar=deger olarak tutulur.
 using System;
 using System.Collections.Generic;
 using System.IO;
 
-namespace NewWRLDDPI
+namespace NewWRLDPI
 {
     internal sealed class AppConfig
     {
@@ -65,7 +65,7 @@ namespace NewWRLDDPI
             {
                 var lines = new List<string>
                 {
-                    "# NewWRLDDPI ayar dosyasi",
+                    "# NewWRLDPI ayar dosyasi",
                     "profile=" + Profile,
                     "split=" + SplitPositions,
                     "only_handshake=" + (OnlyHandshake ? "1" : "0"),

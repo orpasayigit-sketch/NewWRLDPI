@@ -1,4 +1,4 @@
-# NewWRLDDPI derleme betigi
+# NewWRLDPI derleme betigi
 # .NET SDK gerektirmez; Windows ile gelen .NET Framework 4.x C# derleyicisini (csc.exe) kullanir.
 # Kullanim:  powershell -ExecutionPolicy Bypass -File build.ps1
 
@@ -32,7 +32,7 @@ $refs = @(
 # --- kaynak dosyalar ---
 $sources = Get-ChildItem (Join-Path $src "*.cs") | ForEach-Object { '"' + $_.FullName + '"' }
 
-$exe = Join-Path $out "NewWRLDDPI.exe"
+$exe = Join-Path $out "NewWRLDPI.exe"
 $manifest = Join-Path $src "app.manifest"
 
 $args = @(

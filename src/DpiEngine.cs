@@ -1,4 +1,4 @@
-// NewWRLDDPI - Cekirdek motor
+// NewWRLDPI - Cekirdek motor
 //
 // WinDivert ile giden TCP paketlerini yakalar, hedef porttaki ilk yuk
 // tasiyan segmenti (TLS ClientHello / HTTP istegi) birden fazla gecerli
@@ -11,7 +11,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace NewWRLDDPI
+namespace NewWRLDPI
 {
     internal sealed class DpiEngine : IDisposable
     {
@@ -62,7 +62,7 @@ namespace NewWRLDDPI
             }
 
             _running = true;
-            _worker = new Thread(Loop) { IsBackground = true, Name = "NewWRLDDPI-Engine" };
+            _worker = new Thread(Loop) { IsBackground = true, Name = "NewWRLDPI-Engine" };
             _worker.Start();
 
             // QUIC dusurme (opsiyonel) ikinci handle + thread.
@@ -80,7 +80,7 @@ namespace NewWRLDDPI
                 else
                 {
                     Emit("QUIC engelleme aktif (UDP 443 dusuruluyor) — uygulamalar TCP'ye donecek.");
-                    _quicWorker = new Thread(QuicLoop) { IsBackground = true, Name = "NewWRLDDPI-Quic" };
+                    _quicWorker = new Thread(QuicLoop) { IsBackground = true, Name = "NewWRLDPI-Quic" };
                     _quicWorker.Start();
                 }
             }

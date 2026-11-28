@@ -1,4 +1,4 @@
-// NewWRLDDPI - Giris noktasi
+// NewWRLDPI - Giris noktasi
 //
 // Kullanim modlari:
 //   (argumansiz)     -> grafik arayuz (GUI)
@@ -10,7 +10,7 @@
 using System;
 using System.Windows.Forms;
 
-namespace NewWRLDDPI
+namespace NewWRLDPI
 {
     internal static class Program
     {
@@ -92,7 +92,7 @@ namespace NewWRLDDPI
                 try
                 {
                     MessageBox.Show("Arka plan motoru baslatilamadi:\n" + ex.Message,
-                        "NewWRLDDPI", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        "NewWRLDPI", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
                 catch { }
                 return 1;
@@ -102,15 +102,15 @@ namespace NewWRLDDPI
         private static void PrintHelp()
         {
             string help =
-                "NewWRLDDPI — DPI engel asma araci\n\n" +
+                "NewWRLDPI — DPI engel asma araci\n\n" +
                 "Kullanim:\n" +
-                "  NewWRLDDPI.exe                 Grafik arayuzu acar\n" +
-                "  NewWRLDDPI.exe --background    Penceresiz calisir (kapatilana kadar)\n" +
-                "  NewWRLDDPI.exe --service       Windows servisi olarak calisir\n" +
-                "  NewWRLDDPI.exe --install-service    Servisi kurar ve baslatir\n" +
-                "  NewWRLDDPI.exe --uninstall-service  Servisi kaldirir\n" +
-                "  NewWRLDDPI.exe --set-dns 1.1.1.1    DNS sunucusunu ayarlar\n" +
-                "  NewWRLDDPI.exe --reset-dns          DNS'i otomatige dondurur\n\n" +
+                "  NewWRLDPI.exe                 Grafik arayuzu acar\n" +
+                "  NewWRLDPI.exe --background    Penceresiz calisir (kapatilana kadar)\n" +
+                "  NewWRLDPI.exe --service       Windows servisi olarak calisir\n" +
+                "  NewWRLDPI.exe --install-service    Servisi kurar ve baslatir\n" +
+                "  NewWRLDPI.exe --uninstall-service  Servisi kaldirir\n" +
+                "  NewWRLDPI.exe --set-dns 1.1.1.1    DNS sunucusunu ayarlar\n" +
+                "  NewWRLDPI.exe --reset-dns          DNS'i otomatige dondurur\n\n" +
                 "Not: Yonetici haklari gereklidir.";
             try { MessageBox.Show(help, "Yardim", MessageBoxButtons.OK, MessageBoxIcon.Information); }
             catch { Console.WriteLine(help); }

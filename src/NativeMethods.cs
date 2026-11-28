@@ -1,11 +1,11 @@
-// NewWRLDDPI - WinDivert P/Invoke katmani
+// NewWRLDPI - WinDivert P/Invoke katmani
 // WinDivert 2.2.x icin yonetilen (managed) baglayici.
 // WinDivert, Basil00 tarafindan gelistirilen acik kaynakli bir paket yakalama
 // kutuphanesidir (LGPLv3 / GPLv2). Bu dosya yalnizca yerel fonksiyonlari C#'a tasir.
 using System;
 using System.Runtime.InteropServices;
 
-namespace NewWRLDDPI
+namespace NewWRLDPI
 {
     // WinDivert katman turleri
     internal enum WinDivertLayer
