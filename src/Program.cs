@@ -79,9 +79,17 @@ namespace NewWRLDPI
                 var engine = new DpiEngine(cfg.ToEngineOptions());
                 engine.Start();
 
-                // Ctrl+C / kapatma durumunda temiz durdur.
-                AppDomain.CurrentDomain.ProcessExit += (s, e) => { try { engine.Stop(); } catch { } };
-                Console.CancelKeyPress += (s, e) => { try { engine.Stop(); } catch { } };
+                // Arka plan modu: surec kapaninca motoru durdur VE DNS'i eski haline
+                // dondur (DoH kaldir). Yani arka plan = gecici koruma; kalici koruma
+                // icin "Servis olarak kur" kullanilmali (servis DNS'i geri almaz).
+                bool dnsApplied = cfg.SetDnsOnStart;
+                System.Action cleanup = () =>
+                {
+                    try { engine.Stop(); } catch { }
+                    if (dnsApplied) { try { DnsHelper.ResetDns(); } catch { } }
+                };
+                AppDomain.CurrentDomain.ProcessExit += (s, e) => cleanup();
+                Console.CancelKeyPress += (s, e) => cleanup();
 
                 // Suresiz bekle.
                 System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite);

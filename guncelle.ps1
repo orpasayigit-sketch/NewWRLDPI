@@ -36,6 +36,25 @@ Write-Host "2/4  Derleniyor..." -ForegroundColor Cyan
 & powershell -ExecutionPolicy Bypass -File (Join-Path $root "build.ps1")
 if ($LASTEXITCODE -ne 0) { Write-Host "Derleme basarisiz." -ForegroundColor Red; exit 1 }
 
+# config.ini'de DNS/DoH acik olsun (servis basinda DoH uygulasin, yoksa DNS
+# kacirmasi Discord/Roblox'u engeller). Dosya UTF8 korunarak guncellenir.
+$cfgPath = Join-Path $root "build\config.ini"
+try {
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    if (Test-Path $cfgPath) {
+        $txt = [IO.File]::ReadAllText($cfgPath)
+        if ($txt -match '(?m)^\s*set_dns\s*=') {
+            $txt = [regex]::Replace($txt, '(?m)^\s*set_dns\s*=.*$', 'set_dns=1')
+        } else {
+            $txt = $txt.TrimEnd() + "`r`nset_dns=1`r`n"
+        }
+        [IO.File]::WriteAllText($cfgPath, $txt, $utf8)
+    } else {
+        [IO.File]::WriteAllText($cfgPath, "# NewWRLDPI ayar dosyasi`r`nset_dns=1`r`n", $utf8)
+    }
+    Write-Host "   DNS/DoH acik (set_dns=1)."
+} catch { Write-Host "   config.ini guncellenemedi: $($_.Exception.Message)" -ForegroundColor DarkYellow }
+
 Write-Host "3/4  Servis kuruluyor..." -ForegroundColor Cyan
 $bin = '\"' + $exe + '\" --service'
 sc.exe create NewWRLDPI binPath= "$bin" start= auto DisplayName= "NewWRLDPI DPI Engel Asma" | Out-Null

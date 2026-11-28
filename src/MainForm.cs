@@ -18,7 +18,7 @@ namespace NewWRLDPI
         private TextBox _fakeTtl;
         private CheckBox _setDns;
         private ComboBox _dns;
-        private Button _btnStart, _btnStop, _btnServiceInstall, _btnServiceRemove, _btnBackground;
+        private Button _btnStart, _btnStop, _btnServiceInstall, _btnServiceRemove, _btnBackground, _btnDnsReset;
         private Label _status;
         private TextBox _log;
 
@@ -120,6 +120,15 @@ namespace NewWRLDPI
             _btnServiceRemove.Width = 145;
             _btnServiceRemove.Click += (s, e) => ServiceAction(false);
             Controls.Add(_btnServiceRemove);
+
+            _btnDnsReset = MakeButton("DNS'i geri al", ctlX + 300, y, Color.FromArgb(90, 70, 50));
+            _btnDnsReset.Width = 150;
+            _btnDnsReset.Click += (s, e) =>
+            {
+                try { AppendLog(DnsHelper.ResetDns()); }
+                catch (Exception ex) { AppendLog("DNS geri alınamadı: " + ex.Message); }
+            };
+            Controls.Add(_btnDnsReset);
             y += 44;
 
             _status = new Label
@@ -236,12 +245,12 @@ namespace NewWRLDPI
 
         private void StopEngine()
         {
+            // Motoru durdur. DNS (DoH) ayarini BILEREK geri almiyoruz: sistem
+            // ayari kalici olmali, yoksa pencere kapaninca DNS kacirmasi geri
+            // gelip erisim yeniden engellenir. DNS'i normale dondurmek icin
+            // "DNS'i geri al" dugmesini kullanin.
             try { if (_engine != null) _engine.Stop(); } catch { }
             _engine = null;
-            if (_setDns.Checked)
-            {
-                try { AppendLog(DnsHelper.ResetDns()); } catch { }
-            }
             if (_btnStop != null)
             {
                 _btnStart.Enabled = true;
