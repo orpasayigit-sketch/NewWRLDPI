@@ -50,8 +50,25 @@ Write-Host "Derleniyor -> $exe"
 if ($LASTEXITCODE -ne 0) { throw "Derleme basarisiz (kod $LASTEXITCODE)." }
 
 # --- WinDivert ikili dosyalarini cikti yanina kopyala (x64) ---
-Copy-Item (Join-Path $root "native\x64\WinDivert.dll")   $out -Force
-Copy-Item (Join-Path $root "native\x64\WinDivert64.sys") $out -Force
+# Not: WinDivert64.sys surucu yukluyken kilitli olur. Dosyalar hic degismedigi
+# icin, zaten varsa ve kopyalanamiyorsa mevcut kopyayi koru; derlemeyi bozma.
+function Copy-Native($srcPath, $destDir) {
+    $leaf = Split-Path $srcPath -Leaf
+    $dest = Join-Path $destDir $leaf
+    if (-not (Test-Path $dest)) {
+        Copy-Item $srcPath $dest -Force
+        return
+    }
+    try {
+        $sh = (Get-FileHash $srcPath).Hash
+        $dh = (Get-FileHash $dest).Hash
+        if ($sh -ne $dh) { Copy-Item $srcPath $dest -Force }
+    } catch {
+        Write-Host "  $leaf zaten kullanimda (surucu yuklu olabilir); mevcut kopya korunuyor." -ForegroundColor DarkYellow
+    }
+}
+Copy-Native (Join-Path $root "native\x64\WinDivert.dll")   $out
+Copy-Native (Join-Path $root "native\x64\WinDivert64.sys") $out
 
 Write-Host ""
 Write-Host "TAMAM. Cikti: $out" -ForegroundColor Green
