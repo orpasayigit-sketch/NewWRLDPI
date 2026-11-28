@@ -17,8 +17,11 @@ namespace NewWRLDDPI
     {
         private readonly EngineOptions _opt;
         private IntPtr _handle = NativeMethods.INVALID_HANDLE_VALUE;
+        private IntPtr _quicHandle = NativeMethods.INVALID_HANDLE_VALUE;
         private Thread _worker;
+        private Thread _quicWorker;
         private volatile bool _running;
+        private long _quicDropped;
 
         // Log ve istatistik olaylari (UI icin). Thread-dan cagrilir.
         public event Action<string> Log;
@@ -60,6 +63,27 @@ namespace NewWRLDDPI
             _running = true;
             _worker = new Thread(Loop) { IsBackground = true, Name = "NewWRLDDPI-Engine" };
             _worker.Start();
+
+            // QUIC dusurme (opsiyonel) ikinci handle + thread.
+            if (_opt.BlockQuic)
+            {
+                string qf = _opt.BuildQuicFilter();
+                // Ana isleyiciden biraz dusuk oncelik.
+                _quicHandle = NativeMethods.WinDivertOpen(qf, WinDivertLayer.Network, (short)(_opt.Priority - 10), WinDivertFlags.None);
+                if (_quicHandle == NativeMethods.INVALID_HANDLE_VALUE)
+                {
+                    int qerr = Marshal.GetLastWin32Error();
+                    Emit("UYARI: QUIC engelleme baslatilamadi (" + qerr + "). TCP bolme yine de calisiyor.");
+                    _quicHandle = NativeMethods.INVALID_HANDLE_VALUE;
+                }
+                else
+                {
+                    Emit("QUIC engelleme aktif (UDP 443 dusuruluyor) — uygulamalar TCP'ye donecek.");
+                    _quicWorker = new Thread(QuicLoop) { IsBackground = true, Name = "NewWRLDDPI-Quic" };
+                    _quicWorker.Start();
+                }
+            }
+
             Emit("Motor basladi. Engellenen servislere baglanmayi deneyebilirsiniz.");
         }
 
@@ -73,8 +97,15 @@ namespace NewWRLDDPI
                     NativeMethods.WinDivertShutdown(_handle, WinDivertShutdown.Both);
             }
             catch { }
+            try
+            {
+                if (_quicHandle != NativeMethods.INVALID_HANDLE_VALUE)
+                    NativeMethods.WinDivertShutdown(_quicHandle, WinDivertShutdown.Both);
+            }
+            catch { }
 
             try { if (_worker != null) _worker.Join(2000); } catch { }
+            try { if (_quicWorker != null) _quicWorker.Join(2000); } catch { }
 
             try
             {
@@ -85,7 +116,16 @@ namespace NewWRLDDPI
                 }
             }
             catch { }
-            Emit("Motor durdu. Islenen: " + _processed + ", bolunen: " + _modified);
+            try
+            {
+                if (_quicHandle != NativeMethods.INVALID_HANDLE_VALUE)
+                {
+                    NativeMethods.WinDivertClose(_quicHandle);
+                    _quicHandle = NativeMethods.INVALID_HANDLE_VALUE;
+                }
+            }
+            catch { }
+            Emit("Motor durdu. Islenen: " + _processed + ", bolunen: " + _modified + ", QUIC dusurulen: " + _quicDropped);
         }
 
         private void Loop()
@@ -137,6 +177,31 @@ namespace NewWRLDDPI
 
             var hs2 = Stats;
             if (hs2 != null) hs2(_processed, _modified);
+        }
+
+        // QUIC dusurme dongusu: eslesen UDP 443 paketlerini al ve YENIDEN GONDERME
+        // (yani dusur). Boylece uygulamalar QUIC yerine TCP+TLS'e geri doner.
+        private void QuicLoop()
+        {
+            int cap = NativeMethods.WINDIVERT_MTU_MAX;
+            byte[] packet = new byte[cap];
+            byte[] addr = new byte[NativeMethods.WINDIVERT_ADDRESS_SIZE];
+
+            while (_running)
+            {
+                uint readLen;
+                if (!NativeMethods.WinDivertRecv(_quicHandle, packet, (uint)cap, out readLen, addr))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (!_running) break;
+                    if (err == 232) break;   // handle kapaniyor
+                    if (err == 122) continue; // yetersiz tampon
+                    Thread.Sleep(1);
+                    continue;
+                }
+                // Paketi geri gondermiyoruz => dusurulmus olur.
+                _quicDropped++;
+            }
         }
 
         // true doner ise paket zaten (bolunerek) gonderilmistir.

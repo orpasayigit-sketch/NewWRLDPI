@@ -13,6 +13,7 @@ namespace NewWRLDDPI
         private ComboBox _profile;
         private TextBox _split;
         private CheckBox _onlyHandshake;
+        private CheckBox _blockQuic;
         private CheckBox _setDns;
         private ComboBox _dns;
         private Button _btnStart, _btnStop, _btnServiceInstall, _btnServiceRemove, _btnBackground;
@@ -29,8 +30,8 @@ namespace NewWRLDDPI
         private void BuildUi()
         {
             Text = "NewWRLDDPI — DPI Engel Asma Araci";
-            Size = new Size(640, 560);
-            MinimumSize = new Size(560, 480);
+            Size = new Size(640, 600);
+            MinimumSize = new Size(560, 520);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Segoe UI", 9f);
             BackColor = Color.FromArgb(30, 32, 38);
@@ -58,6 +59,15 @@ namespace NewWRLDDPI
                 Checked = true, ForeColor = Color.Gainsboro
             };
             Controls.Add(_onlyHandshake);
+            y += 30;
+
+            _blockQuic = new CheckBox
+            {
+                Left = ctlX, Top = y, Width = ctlW,
+                Text = "QUIC engelle (UDP 443) — Discord/Roblox uygulamaları için",
+                Checked = true, ForeColor = Color.Gainsboro
+            };
+            Controls.Add(_blockQuic);
             y += 30;
 
             _setDns = new CheckBox
@@ -146,6 +156,7 @@ namespace NewWRLDDPI
             _profile.SelectedIndex = idx >= 0 ? idx : 0;
             _split.Text = _cfg.SplitPositions;
             _onlyHandshake.Checked = _cfg.OnlyHandshake;
+            _blockQuic.Checked = _cfg.BlockQuic;
             _setDns.Checked = _cfg.SetDnsOnStart;
             int di = Array.IndexOf(DnsHelper.Resolvers, _cfg.DnsPrimary);
             if (di >= 0) _dns.SelectedIndex = di;
@@ -162,6 +173,7 @@ namespace NewWRLDDPI
             _cfg.Profile = _profile.Text;
             _cfg.SplitPositions = _split.Text;
             _cfg.OnlyHandshake = _onlyHandshake.Checked;
+            _cfg.BlockQuic = _blockQuic.Checked;
             _cfg.SetDnsOnStart = _setDns.Checked;
             _cfg.DnsPrimary = _dns.Text;
             _cfg.Save();

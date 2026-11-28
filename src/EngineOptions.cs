@@ -26,6 +26,12 @@ namespace NewWRLDDPI
         // Kapaliysa porttaki ilk yuk tasiyan tum paketler bolunur.
         public bool OnlyHandshake = true;
 
+        // QUIC'i (giden UDP 443) dusur. Discord/Roblox gibi uygulamalar genelde
+        // once QUIC dener; QUIC'te SNI engeli oldugunda baglanamazlar. UDP 443
+        // dusurulunce uygulama TCP+TLS'e geri doner ve bolme teknigi devreye girer.
+        // Not: Yalnizca UDP 443 dusurulur; sesli sohbet (farkli UDP portlari) etkilenmez.
+        public bool BlockQuic = true;
+
         // WinDivert isleyici onceligi (daha yuksek = daha once). 0 = varsayilan.
         public short Priority = 0;
 
@@ -41,6 +47,12 @@ namespace NewWRLDDPI
                 portConds.Add("tcp.DstPort == " + p);
             string portPart = portConds.Count > 0 ? "(" + string.Join(" or ", portConds) + ")" : "tcp";
             return "outbound and ip and tcp and tcp.PayloadLength > 0 and " + portPart;
+        }
+
+        // QUIC dusurme icin filtre (giden UDP 443, IPv4 + IPv6).
+        public string BuildQuicFilter()
+        {
+            return "outbound and udp and udp.DstPort == 443";
         }
 
         // Bilinen ISP'ler icin hazir profiller. Turkiye'deki saglayicilarda

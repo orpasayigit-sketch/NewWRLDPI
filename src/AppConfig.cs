@@ -11,6 +11,7 @@ namespace NewWRLDDPI
         public string Profile = "Genel";
         public string SplitPositions = "1";   // virgulle ayrilmis
         public bool OnlyHandshake = true;
+        public bool BlockQuic = true;
         public bool SetDnsOnStart = false;
         public string DnsPrimary = "1.1.1.1";
         public string DnsSecondary = "8.8.8.8";
@@ -45,6 +46,7 @@ namespace NewWRLDDPI
                 if (map.TryGetValue("profile", out s)) c.Profile = s;
                 if (map.TryGetValue("split", out s)) c.SplitPositions = s;
                 if (map.TryGetValue("only_handshake", out s)) c.OnlyHandshake = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
+                if (map.TryGetValue("block_quic", out s)) c.BlockQuic = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
                 if (map.TryGetValue("set_dns", out s)) c.SetDnsOnStart = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
                 if (map.TryGetValue("dns1", out s)) c.DnsPrimary = s;
                 if (map.TryGetValue("dns2", out s)) c.DnsSecondary = s;
@@ -63,6 +65,7 @@ namespace NewWRLDDPI
                     "profile=" + Profile,
                     "split=" + SplitPositions,
                     "only_handshake=" + (OnlyHandshake ? "1" : "0"),
+                    "block_quic=" + (BlockQuic ? "1" : "0"),
                     "set_dns=" + (SetDnsOnStart ? "1" : "0"),
                     "dns1=" + DnsPrimary,
                     "dns2=" + DnsSecondary
@@ -76,6 +79,7 @@ namespace NewWRLDDPI
         {
             var o = EngineOptions.ForProfile(Profile);
             o.OnlyHandshake = OnlyHandshake;
+            o.BlockQuic = BlockQuic;
             var pos = new List<int>();
             foreach (var part in (SplitPositions ?? "").Split(','))
             {

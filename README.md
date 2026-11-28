@@ -23,6 +23,9 @@ basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurul
 - **Hazır ISP profilleri:** Genel, Turkcell, Türk Telekom, Vodafone, Turknet.
 - **SNI farkında bölme** — TLS ClientHello içindeki sunucu adının tam üzerinden böler;
   bulunamazsa sabit pozisyonlara (örn. `1`) düşer.
+- **QUIC engelleme (UDP 443)** — Discord, Roblox gibi **uygulamalar** önce QUIC dener; QUIC'te
+  SNI engeli varsa bağlanamazlar. UDP 443 düşürülünce uygulama TCP+TLS'e geri döner ve bölme
+  tekniği devreye girer. (Sesli sohbet farklı UDP portlarını kullandığı için etkilenmez.)
 - **Opsiyonel DNS değiştirme** — DNS zehirlemesi tabanlı engeller için (1.1.1.1 / 8.8.8.8 / 9.9.9.9),
   tamamen geri alınabilir.
 - **Bağımlılık yok** — Windows ile gelen .NET Framework 4.x ile derlenir; harici paket gerekmez.
@@ -91,7 +94,16 @@ Ayarlar `build\config.ini` dosyasında saklanır (profil, bölme pozisyonları, 
 | **Base Filtering Engine devre dışı (1753)** | `services.msc` → **Base Filtering Engine** servisini başlatın. |
 | **Sürücü engellendi (1275)** | Güvenlik yazılımı WinDivert'i engelliyor; istisna ekleyin. |
 | **"Uygulama Denetimi ilkesi engelledi"** | Makinede WDAC/AppLocker imzasız exe'yi engelliyor. Exe'yi imzalayın veya ilkeye istisna ekleyin. |
+| **Web sitesi açılıyor ama uygulama açılmıyor** (Discord/Roblox app) | Uygulama QUIC kullanıyor. **"QUIC engelle (UDP 443)"** seçeneğini açık tutun; uygulama TCP'ye döner. |
 | Bir site hâlâ açılmıyor | Profili değiştirin ya da bölme pozisyonunu deneyin (örn. `1`, `1,3`, `2`). |
+
+## Güncelleme / yeniden kurulum
+
+Kodda değişiklik sonrası (veya ilk kurulumda), **yönetici PowerShell** ile:
+```powershell
+powershell -ExecutionPolicy Bypass -File guncelle.ps1
+```
+Bu betik: eski servisi/süreçleri durdurur → yeniden derler → servisi QUIC açık olarak kurup başlatır.
 
 ---
 
