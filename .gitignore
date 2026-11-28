@@ -1,5 +1,6 @@
 # Derleme ciktilari
 build/
+dist/
 *.exe
 *.pdb
 *.user

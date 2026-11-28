@@ -69,6 +69,13 @@ namespace NewWRLDDPI
             try
             {
                 var cfg = AppConfig.Load();
+
+                // DNS/DoH gerekliyse arka plan basinda uygula.
+                if (cfg.SetDnsOnStart)
+                {
+                    try { DnsHelper.SetDns(cfg.DnsPrimary, cfg.DnsSecondary); } catch { }
+                }
+
                 var engine = new DpiEngine(cfg.ToEngineOptions());
                 engine.Start();
 

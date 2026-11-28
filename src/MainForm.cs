@@ -87,7 +87,7 @@ namespace NewWRLDDPI
             _setDns = new CheckBox
             {
                 Left = ctlX, Top = y, Width = 160,
-                Text = "DNS değiştir:", Checked = false, ForeColor = Color.Gainsboro
+                Text = "DNS'i şifrele (DoH):", Checked = true, ForeColor = Color.Gainsboro
             };
             Controls.Add(_setDns);
             _dns = new ComboBox { Left = ctlX + 150, Top = y - 2, Width = 150, DropDownStyle = ComboBoxStyle.DropDownList };

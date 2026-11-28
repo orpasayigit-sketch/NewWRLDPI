@@ -14,7 +14,7 @@ namespace NewWRLDDPI
         public bool BlockQuic = true;
         public bool FakeDesync = true;
         public int FakeTtl = 5;
-        public bool SetDnsOnStart = false;
+        public bool SetDnsOnStart = true;  // Turkiye'de DNS kacirmasi yaygin; DoH varsayilan acik
         public string DnsPrimary = "1.1.1.1";
         public string DnsSecondary = "8.8.8.8";
 

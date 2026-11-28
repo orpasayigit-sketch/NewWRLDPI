@@ -24,6 +24,14 @@ namespace NewWRLDDPI
             try
             {
                 var cfg = AppConfig.Load();
+
+                // DNS/DoH gerekliyse (Turkiye'de sart) servis basinda uygula.
+                if (cfg.SetDnsOnStart)
+                {
+                    try { TryEventLog(DnsHelper.SetDns(cfg.DnsPrimary, cfg.DnsSecondary), EventLogEntryType.Information); }
+                    catch (Exception dex) { TryEventLog("DNS/DoH ayarlanamadi: " + dex.Message, EventLogEntryType.Warning); }
+                }
+
                 var opt = cfg.ToEngineOptions();
                 _engine = new DpiEngine(opt);
                 _engine.Log += m => TryEventLog(m, EventLogEntryType.Information);
