@@ -32,6 +32,17 @@ namespace NewWRLDDPI
         // Not: Yalnizca UDP 443 dusurulur; sesli sohbet (farkli UDP portlari) etkilenmez.
         public bool BlockQuic = true;
 
+        // Sahte paket (TTL) desync: gercek ClientHello'dan ONCE, ayni TCP sira
+        // numarasiyla ama SNI'si degistirilmis ve DUSUK TTL'li sahte bir ClientHello
+        // gonderilir. Sahte paket DPI'a ulasir ama dusuk TTL yuzunden sunucuya
+        // varmadan yolda olur; DPI akisi yanlis SNI ile isaretler, ardindan gelen
+        // gercek (bolunmus) ClientHello'yu artik engellemez. TTNET/Turk Telekom gibi
+        // segmentleri birlestiren DPI'lar icin segment bolme tek basina yetmez; bu sart.
+        public bool FakeDesync = true;
+
+        // Sahte paketin TTL degeri. DPI'a ulasip sunucuya ulasmayacak kadar: ~3-8.
+        public int FakeTtl = 5;
+
         // WinDivert isleyici onceligi (daha yuksek = daha once). 0 = varsayilan.
         public short Priority = 0;
 

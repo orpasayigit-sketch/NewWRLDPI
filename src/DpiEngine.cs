@@ -22,6 +22,7 @@ namespace NewWRLDDPI
         private Thread _quicWorker;
         private volatile bool _running;
         private long _quicDropped;
+        private long _faked;
 
         // Log ve istatistik olaylari (UI icin). Thread-dan cagrilir.
         public event Action<string> Log;
@@ -125,7 +126,7 @@ namespace NewWRLDDPI
                 }
             }
             catch { }
-            Emit("Motor durdu. Islenen: " + _processed + ", bolunen: " + _modified + ", QUIC dusurulen: " + _quicDropped);
+            Emit("Motor durdu. Islenen: " + _processed + ", bolunen: " + _modified + ", sahte: " + _faked + ", QUIC dusurulen: " + _quicDropped);
         }
 
         private void Loop()
@@ -211,13 +212,15 @@ namespace NewWRLDDPI
             var parsed = PacketUtils.Parse(packet, len, ipv6);
             if (!parsed.IsValid) return false;
 
+            bool isTls443 = parsed.DstPort == 443 && PacketUtils.LooksLikeClientHello(packet, parsed);
+            bool isHttp80 = parsed.DstPort == 80; // HTTP istegi ilk yukte Host satiri tasir
+
             // Yalnizca el sikisma / istek paketlerini isle (opsiyonel).
-            if (_opt.OnlyHandshake)
-            {
-                bool isTls443 = parsed.DstPort == 443 && PacketUtils.LooksLikeClientHello(packet, parsed);
-                bool isHttp80 = parsed.DstPort == 80; // HTTP istegi ilk yukte Host satiri tasir
-                if (!isTls443 && !isHttp80) return false;
-            }
+            if (_opt.OnlyHandshake && !isTls443 && !isHttp80)
+                return false;
+
+            // Sahte (decoy) ClientHello ile desync: yalnizca TLS ClientHello icin.
+            bool doFake = _opt.FakeDesync && isTls443;
 
             // Bolme pozisyonlarini belirle.
             var positions = new System.Collections.Generic.List<int>();
@@ -236,19 +239,43 @@ namespace NewWRLDDPI
             {
                 positions.AddRange(_opt.FixedSplitPositions);
             }
-            if (positions.Count == 0) return false;
 
             var segs = PacketUtils.Split(packet, len, addr, parsed, positions);
-            if (segs == null || segs.Count < 2) return false;
 
-            foreach (var s in segs)
+            // Ne sahte ne bolme uygulanabiliyorsa, paketi cagirana birak (degismeden gider).
+            if (!doFake && (segs == null || segs.Count < 2))
+                return false;
+
+            uint sent;
+
+            // 1) Once sahte ClientHello (dusuk TTL) — DPI'i yanlis SNI ile kandir.
+            if (doFake)
             {
-                uint sent;
-                if (!NativeMethods.WinDivertSend(_handle, s.Item1, (uint)s.Item2, out sent, s.Item3))
-                    return false; // gonderim basarisiz -> cagirana birak
+                var fake = PacketUtils.BuildFakeClientHello(packet, len, addr, parsed, _opt.FakeTtl);
+                if (fake != null)
+                {
+                    NativeMethods.WinDivertSend(_handle, fake.Item1, (uint)fake.Item2, out sent, fake.Item3);
+                    _faked++;
+                }
             }
 
-            _modified++;
+            // 2) Sonra gercek ClientHello — bolunmusse segmentler, degilse orijinal.
+            if (segs != null && segs.Count >= 2)
+            {
+                foreach (var s in segs)
+                {
+                    if (!NativeMethods.WinDivertSend(_handle, s.Item1, (uint)s.Item2, out sent, s.Item3))
+                        return false;
+                }
+                _modified++;
+            }
+            else
+            {
+                // Bolme yok ama sahte gonderildi: gercek paketi oldugu gibi yolla.
+                if (!NativeMethods.WinDivertSend(_handle, packet, (uint)len, out sent, addr))
+                    return false;
+            }
+
             return true;
         }
 

@@ -14,6 +14,8 @@ namespace NewWRLDDPI
         private TextBox _split;
         private CheckBox _onlyHandshake;
         private CheckBox _blockQuic;
+        private CheckBox _fakeDesync;
+        private TextBox _fakeTtl;
         private CheckBox _setDns;
         private ComboBox _dns;
         private Button _btnStart, _btnStop, _btnServiceInstall, _btnServiceRemove, _btnBackground;
@@ -30,8 +32,8 @@ namespace NewWRLDDPI
         private void BuildUi()
         {
             Text = "NewWRLDDPI — DPI Engel Asma Araci";
-            Size = new Size(640, 600);
-            MinimumSize = new Size(560, 520);
+            Size = new Size(640, 640);
+            MinimumSize = new Size(560, 560);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Segoe UI", 9f);
             BackColor = Color.FromArgb(30, 32, 38);
@@ -69,6 +71,18 @@ namespace NewWRLDDPI
             };
             Controls.Add(_blockQuic);
             y += 30;
+
+            _fakeDesync = new CheckBox
+            {
+                Left = ctlX, Top = y, Width = 300,
+                Text = "Sahte paket desync (inatçı DPI için)",
+                Checked = true, ForeColor = Color.Gainsboro
+            };
+            Controls.Add(_fakeDesync);
+            AddLabel("TTL:", ctlX + 300, y + 2);
+            _fakeTtl = new TextBox { Left = ctlX + 340, Top = y, Width = 50, Text = "5" };
+            Controls.Add(_fakeTtl);
+            y += 32;
 
             _setDns = new CheckBox
             {
@@ -157,6 +171,8 @@ namespace NewWRLDDPI
             _split.Text = _cfg.SplitPositions;
             _onlyHandshake.Checked = _cfg.OnlyHandshake;
             _blockQuic.Checked = _cfg.BlockQuic;
+            _fakeDesync.Checked = _cfg.FakeDesync;
+            _fakeTtl.Text = _cfg.FakeTtl.ToString();
             _setDns.Checked = _cfg.SetDnsOnStart;
             int di = Array.IndexOf(DnsHelper.Resolvers, _cfg.DnsPrimary);
             if (di >= 0) _dns.SelectedIndex = di;
@@ -174,6 +190,9 @@ namespace NewWRLDDPI
             _cfg.SplitPositions = _split.Text;
             _cfg.OnlyHandshake = _onlyHandshake.Checked;
             _cfg.BlockQuic = _blockQuic.Checked;
+            _cfg.FakeDesync = _fakeDesync.Checked;
+            int ttlv;
+            if (int.TryParse(_fakeTtl.Text.Trim(), out ttlv) && ttlv > 0 && ttlv <= 64) _cfg.FakeTtl = ttlv;
             _cfg.SetDnsOnStart = _setDns.Checked;
             _cfg.DnsPrimary = _dns.Text;
             _cfg.Save();

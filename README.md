@@ -23,6 +23,11 @@ basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurul
 - **Hazır ISP profilleri:** Genel, Turkcell, Türk Telekom, Vodafone, Turknet.
 - **SNI farkında bölme** — TLS ClientHello içindeki sunucu adının tam üzerinden böler;
   bulunamazsa sabit pozisyonlara (örn. `1`) düşer.
+- **Sahte paket desync (TTL)** — İnatçı DPI'lar (TTNET/Türk Telekom gibi) segmentleri birleştirip
+  yine de SNI'yı görebilir. Bu teknikte, gerçek ClientHello'dan **önce** aynı TCP sıra numarasıyla
+  ama **SNI'si değiştirilmiş, düşük TTL'li** sahte bir ClientHello gönderilir. Sahte paket yoldaki
+  DPI'a ulaşır ama düşük TTL yüzünden sunucuya varmaz; DPI akışı yanlış SNI ile işaretler ve
+  ardından gelen gerçek paketi engellemez. (GoodbyeDPI'ın `--set-ttl` tekniğinin eşdeğeri.)
 - **QUIC engelleme (UDP 443)** — Discord, Roblox gibi **uygulamalar** önce QUIC dener; QUIC'te
   SNI engeli varsa bağlanamazlar. UDP 443 düşürülünce uygulama TCP+TLS'e geri döner ve bölme
   tekniği devreye girer. (Sesli sohbet farklı UDP portlarını kullandığı için etkilenmez.)

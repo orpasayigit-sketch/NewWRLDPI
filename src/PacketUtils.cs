@@ -205,5 +205,35 @@ namespace NewWRLDDPI
 
             return result;
         }
+
+        // Sahte (decoy) ClientHello uret: gercek paketin kopyasi, ama SNI alan adi
+        // zararsiz dolgu ile degistirilmis ve IP TTL (IPv6 hop limit) dusuk.
+        // Dusuk TTL yuzunden sunucuya ulasmaz; yalnizca yoldaki DPI gorur ve akisi
+        // yanlis SNI ile isaretler. Saglama toplamlari gecerli hesaplanir (DPI kabul etsin).
+        // SNI bulunamazsa null doner (desync uygulanmaz).
+        public static Tuple<byte[], int, byte[]> BuildFakeClientHello(
+            byte[] packet, int len, byte[] addr, ParsedPacket p, int ttl)
+        {
+            int sniRel = FindSniPosition(packet, p);
+            if (sniRel <= 0) return null;
+
+            int total = p.PayloadOffset + p.PayloadLength;
+            if (total > len) total = len;
+            var fake = new byte[total];
+            Array.Copy(packet, 0, fake, 0, total);
+
+            int namePos = p.PayloadOffset + sniRel;       // alan adi baytlarinin baslangici
+            int nameLen = ReadU16(packet, namePos - 2);    // name_len (namePos'tan hemen once)
+            for (int i = 0; i < nameLen && namePos + i < total; i++)
+                fake[namePos + i] = (byte)'a';             // SNI -> "aaaa..." (engelli degil)
+
+            if (ttl < 1) ttl = 1; if (ttl > 64) ttl = 64;
+            if (!p.IPv6) fake[8] = (byte)ttl;              // IPv4 TTL
+            else fake[7] = (byte)ttl;                       // IPv6 Hop Limit
+
+            var faddr = (byte[])addr.Clone();
+            NativeMethods.WinDivertHelperCalcChecksums(fake, (uint)total, faddr, 0);
+            return Tuple.Create(fake, total, faddr);
+        }
     }
 }

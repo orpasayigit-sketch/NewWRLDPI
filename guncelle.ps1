@@ -6,11 +6,18 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $exe  = Join-Path $root "build\NewWRLDDPI.exe"
 
-# --- Yonetici kontrolu ---
+# --- Yonetici degilse kendini yonetici olarak yeniden baslat ---
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host "Bu betik YONETICI gerektirir. Yonetici PowerShell'de tekrar calistirin." -ForegroundColor Red
-    exit 1
+    Write-Host "Yonetici hakki isteniyor (UAC penceresine Evet deyin)..." -ForegroundColor Yellow
+    try {
+        Start-Process powershell -Verb RunAs -ArgumentList @(
+            "-NoProfile","-ExecutionPolicy","Bypass","-NoExit","-File","`"$PSCommandPath`""
+        )
+    } catch {
+        Write-Host "Yonetici olarak baslatilamadi. Lutfen bu dosyaya sag tik -> 'PowerShell ile calistir' deyin." -ForegroundColor Red
+    }
+    exit
 }
 
 Write-Host "1/4  Eski servis ve surecler durduruluyor..." -ForegroundColor Cyan
