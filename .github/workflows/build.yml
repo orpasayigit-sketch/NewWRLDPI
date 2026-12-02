@@ -4,7 +4,7 @@ name: build
 # ve uretilen exe'yi yapi (artifact) olarak yukler.
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, gelistirme ]
   pull_request:
   workflow_dispatch:
 

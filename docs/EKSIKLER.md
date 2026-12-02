@@ -1,7 +1,7 @@
 # NewWRLDPI — Eksiklik Şeması
 
 > **Son güncelleme:** 2026-12-02 · **İncelenen commit:** `852da41`
-> Bu dosya her gün otomatik olarak yeniden üretilir (bkz. en alttaki "Güncelleme kuralları").
+> Bu dosya haftalık analiz görevi tarafından güncellenir; günlük ajan buradaki eksikleri `gelistirme` dalında giderir (bkz. en alttaki "Güncelleme kuralları").
 > Elle düzenleme yapacaksanız madde kimliklerini (M1, D2 …) değiştirmeyin.
 
 ## Özet
@@ -144,14 +144,13 @@ Kesikli oklar birbirine bağlı maddeleri gösterir.
 
 ## Güncelleme kuralları
 
-Bu dosyayı iki otomatik görev günceller:
+İki otomatik görev bu dosyayla çalışır:
 
-- **Günlük görev (her gün 09:00):** Kodu okur, her maddenin durumunu yeniden doğrular ve dosyayı her gün günceller. En üstteki "Son güncelleme" tarihi ve "İncelenen commit" her gün yenilenir.
-- **Haftalık analiz (pazartesi 10:00):** Kodu derinlemesine inceler, yeni eksikleri bulup bu dosyaya yazar, öncelikleri gözden geçirir ve ayrıntılı raporu [HAFTALIK-ANALIZ.md](HAFTALIK-ANALIZ.md) dosyasına ekler.
+- **Günlük ajan (her gün 09:00):** Bu listeden her gün bir açık maddeyi seçer ve çözümünü `gelistirme` dalına kod olarak yazar. `main` dalına ve bu dosyaya dokunmaz; ne yaptığını `gelistirme` dalındaki [GELISTIRME-GUNLUGU.md](GELISTIRME-GUNLUGU.md) dosyasına kaydeder. Kod, proje sahibi Windows'ta deneyip `gelistirme` dalını `main`'e birleştirince yürürlüğe girer.
+- **Haftalık analiz (pazartesi 10:00):** `main`'deki kodu derinlemesine inceler, eksikleri bu dosyaya bildirir, `main`'e birleşmiş çözümleri **Kapandı** yapar, `gelistirme` dalındaki kodu gözden geçirir ve raporu [HAFTALIK-ANALIZ.md](HAFTALIK-ANALIZ.md) dosyasına yazar.
 
-Her iki görev için kurallar:
+Bu dosya için kurallar:
 
-- Giderilen madde silinmez; durumu **Kapandı (tarih, commit)** yapılır ve şemadaki düğümü `:::kapandi` sınıfına alınır.
+- Giderilen madde silinmez; durumu **Kapandı (tarih, commit)** yapılır ve şemadaki düğümü `:::kapandi` sınıfına alınır. Çözümü `gelistirme` dalında bekleyen madde **Açık (çözüm gelistirme dalında)** olarak işaretlenir.
 - Yeni eksik ilgili gruba sıradaki kimlikle eklenir (M10, D7 …). Kimlikler asla yeniden kullanılmaz.
 - Özet tablosu, şemadaki kök düğüm sayısı, "Son güncelleme" satırı ve değişiklik günlüğü birbiriyle tutarlı tutulur.
-- Değişiklik günlüğüne yalnızca madde kapandığında, eklendiğinde ya da önceliği değiştiğinde satır eklenir.
