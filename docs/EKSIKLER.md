@@ -144,9 +144,14 @@ Kesikli oklar birbirine bağlı maddeleri gösterir.
 
 ## Güncelleme kuralları
 
-Günlük otomatik güncelleme şu kurallara uyar:
+Bu dosyayı iki otomatik görev günceller:
 
-- Her madde koda bakılarak yeniden doğrulanır. Giderilmişse durumu **Kapandı (tarih, commit)** yapılır, şemadaki düğümü `:::kapandi` sınıfına alınır; madde silinmez.
-- Kodda yeni bir eksik bulunursa ilgili gruba sıradaki kimlikle eklenir (M10, D7 …). Kimlikler asla yeniden kullanılmaz.
-- Özet tablosu, şemadaki kök düğüm sayısı, "Son güncelleme" satırı ve değişiklik günlüğü birlikte güncellenir.
-- Hiçbir şey değişmediyse dosyaya dokunulmaz ve commit atılmaz.
+- **Günlük görev (her gün 09:00):** Kodu okur, her maddenin durumunu yeniden doğrular ve dosyayı her gün günceller. En üstteki "Son güncelleme" tarihi ve "İncelenen commit" her gün yenilenir.
+- **Haftalık analiz (pazartesi 10:00):** Kodu derinlemesine inceler, yeni eksikleri bulup bu dosyaya yazar, öncelikleri gözden geçirir ve ayrıntılı raporu [HAFTALIK-ANALIZ.md](HAFTALIK-ANALIZ.md) dosyasına ekler.
+
+Her iki görev için kurallar:
+
+- Giderilen madde silinmez; durumu **Kapandı (tarih, commit)** yapılır ve şemadaki düğümü `:::kapandi` sınıfına alınır.
+- Yeni eksik ilgili gruba sıradaki kimlikle eklenir (M10, D7 …). Kimlikler asla yeniden kullanılmaz.
+- Özet tablosu, şemadaki kök düğüm sayısı, "Son güncelleme" satırı ve değişiklik günlüğü birbiriyle tutarlı tutulur.
+- Değişiklik günlüğüne yalnızca madde kapandığında, eklendiğinde ya da önceliği değiştiğinde satır eklenir.
