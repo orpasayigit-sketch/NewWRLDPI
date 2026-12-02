@@ -20,6 +20,9 @@ basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurul
   1. **Arayüz (varsayılan):** `NewWRLDPI.exe`
   2. **Arka planda tek sefer (penceresiz):** `NewWRLDPI.exe --background`
   3. **Windows servisi (açılışta otomatik):** `--install-service` / `--uninstall-service`
+- **Tek örnek kilidi** — Motor aynı anda yalnızca bir yerde (arayüz, arka plan ya da servis)
+  çalışır; ikincisi başlatılmak istenirse uyarı verilir. (Servis kurulurken veya "Arka planda
+  çalıştır" denince penceredeki motor kendiliğinden durdurulur.)
 - **Hazır ISP profilleri:** Genel, Turkcell, Türk Telekom, Vodafone, Turknet.
 - **SNI farkında bölme** — TLS ClientHello içindeki sunucu adının tam üzerinden böler;
   bulunamazsa sabit pozisyonlara (örn. `1`) düşer.
@@ -114,6 +117,7 @@ Ayarlar `build\config.ini` dosyasında saklanır (profil, bölme pozisyonları, 
 | **Sürücü engellendi (1275)** | Güvenlik yazılımı WinDivert'i engelliyor; istisna ekleyin. |
 | **"Uygulama Denetimi ilkesi engelledi"** | Makinede WDAC/AppLocker imzasız exe'yi engelliyor. Exe'yi imzalayın veya ilkeye istisna ekleyin. |
 | **Web sitesi açılıyor ama uygulama açılmıyor** (Discord/Roblox app) | Uygulama QUIC kullanıyor. **"QUIC engelle (UDP 443)"** seçeneğini açık tutun; uygulama TCP'ye döner. |
+| **"Motor zaten çalışıyor" uyarısı** | Servis ya da arka plan süreci zaten çalışıyor. Önce onu durdurun ("Servisi kaldır" ya da Görev Yöneticisi), sonra yeniden deneyin. |
 | Bir site hâlâ açılmıyor | Profili değiştirin ya da bölme pozisyonunu deneyin (örn. `1`, `1,3`, `2`). |
 
 ## Güncelleme / yeniden kurulum

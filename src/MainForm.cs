@@ -9,6 +9,7 @@ namespace NewWRLDPI
     {
         private readonly AppConfig _cfg;
         private DpiEngine _engine;
+        private InstanceLock _lock;
 
         private ComboBox _profile;
         private TextBox _split;
@@ -215,9 +216,21 @@ namespace NewWRLDPI
 
         private void StartEngine()
         {
+            if (_engine != null) return;
             try
             {
                 SaveUiToConfig();
+
+                // Tek ornek kilidi: servis ya da arka plan sureci motoru zaten
+                // calistiriyorsa ikinci motoru baslatma (cift bolme olur).
+                _lock = InstanceLock.TryAcquire();
+                if (_lock == null)
+                {
+                    AppendLog("Başlatılmadı: motor zaten başka bir örnekte (servis / arka plan) çalışıyor.");
+                    MessageBox.Show(InstanceLock.BUSY_MESSAGE, "Zaten çalışıyor",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
 
                 if (_setDns.Checked)
                 {
@@ -238,6 +251,9 @@ namespace NewWRLDPI
             }
             catch (Exception ex)
             {
+                try { if (_engine != null) _engine.Stop(); } catch { }
+                _engine = null;
+                ReleaseLock();
                 AppendLog("HATA: " + ex.Message);
                 MessageBox.Show(ex.Message, "Başlatılamadı", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
@@ -251,6 +267,7 @@ namespace NewWRLDPI
             // "DNS'i geri al" dugmesini kullanin.
             try { if (_engine != null) _engine.Stop(); } catch { }
             _engine = null;
+            ReleaseLock();
             if (_btnStop != null)
             {
                 _btnStart.Enabled = true;
@@ -260,9 +277,23 @@ namespace NewWRLDPI
             UpdateStatus("durduruldu");
         }
 
+        private void ReleaseLock()
+        {
+            InstanceLock l = _lock;
+            _lock = null;
+            if (l != null) l.Dispose();
+        }
+
         private void RunInBackground()
         {
             SaveUiToConfig();
+            // Bu penceredeki motor calisiyorsa once durdur; yoksa arka plan
+            // sureci kilidi alamaz ve hemen kapanir.
+            if (_engine != null)
+            {
+                AppendLog("Penceredeki motor durduruluyor (arka plan süreci devralacak).");
+                StopEngine();
+            }
             try
             {
                 var psi = new System.Diagnostics.ProcessStartInfo(
@@ -280,6 +311,13 @@ namespace NewWRLDPI
         private void ServiceAction(bool install)
         {
             SaveUiToConfig();
+            // Servis kurulurken penceredeki motor calisiyorsa once durdur;
+            // aksi halde servis kilidi alamaz ve baslatilamaz.
+            if (install && _engine != null)
+            {
+                AppendLog("Penceredeki motor durduruluyor (servis devralacak).");
+                StopEngine();
+            }
             try
             {
                 string msg = install ? ServiceControl.Install() : ServiceControl.Uninstall();

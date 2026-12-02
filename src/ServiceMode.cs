@@ -10,6 +10,7 @@ namespace NewWRLDPI
     {
         public const string SERVICE_NAME = "NewWRLDPI";
         private DpiEngine _engine;
+        private InstanceLock _lock;
 
         public DpiService()
         {
@@ -23,6 +24,12 @@ namespace NewWRLDPI
         {
             try
             {
+                // Tek ornek kilidi: GUI ya da arka plan sureci motoru zaten
+                // calistiriyorsa servis ikinci bir motor baslatmaz.
+                _lock = InstanceLock.TryAcquire();
+                if (_lock == null)
+                    throw new InvalidOperationException(InstanceLock.BUSY_MESSAGE);
+
                 var cfg = AppConfig.Load();
 
                 // DNS/DoH gerekliyse (Turkiye'de sart) servis basinda uygula.
@@ -40,6 +47,9 @@ namespace NewWRLDPI
             catch (Exception ex)
             {
                 TryEventLog("Baslatma hatasi: " + ex.Message, EventLogEntryType.Error);
+                try { if (_engine != null) _engine.Stop(); } catch { }
+                _engine = null;
+                ReleaseLock();
                 throw;
             }
         }
@@ -48,9 +58,17 @@ namespace NewWRLDPI
         {
             try { if (_engine != null) _engine.Stop(); } catch { }
             _engine = null;
+            ReleaseLock();
         }
 
         protected override void OnShutdown() { OnStop(); }
+
+        private void ReleaseLock()
+        {
+            InstanceLock l = _lock;
+            _lock = null;
+            if (l != null) l.Dispose();
+        }
 
         private static void TryEventLog(string msg, EventLogEntryType type)
         {

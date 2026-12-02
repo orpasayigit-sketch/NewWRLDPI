@@ -62,10 +62,28 @@ namespace NewWRLDPI
             }
         }
 
+        // Arka plan surecinin tek ornek kilidi; surec bitene kadar tutulur
+        // (statik alan, cop toplayicinin taniticiyi kapatmasini onler).
+        private static InstanceLock _backgroundLock;
+
         // Penceresiz tek-sefer calisma: motoru baslat, proses sonlandirilana
         // kadar beklet. (Gorev Yoneticisi'nden sonlandirinca durur.)
         private static int RunBackground()
         {
+            // Tek ornek kilidi: servis ya da baska bir pencere motoru zaten
+            // calistiriyorsa ikinci motoru baslatma (cift bolme olur).
+            _backgroundLock = InstanceLock.TryAcquire();
+            if (_backgroundLock == null)
+            {
+                try
+                {
+                    MessageBox.Show(InstanceLock.BUSY_MESSAGE, "NewWRLDPI",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                catch { }
+                return 2;
+            }
+
             try
             {
                 var cfg = AppConfig.Load();
@@ -97,6 +115,7 @@ namespace NewWRLDPI
             }
             catch (Exception ex)
             {
+                try { _backgroundLock.Dispose(); } catch { }
                 try
                 {
                     MessageBox.Show("Arka plan motoru baslatilamadi:\n" + ex.Message,
