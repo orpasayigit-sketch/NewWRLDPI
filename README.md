@@ -20,6 +20,10 @@ basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurul
   1. **Arayüz (varsayılan):** `NewWRLDPI.exe`
   2. **Arka planda tek sefer (penceresiz):** `NewWRLDPI.exe --background`
   3. **Windows servisi (açılışta otomatik):** `--install-service` / `--uninstall-service`
+     — Servis SYSTEM yetkisiyle çalıştığı için kurulumda `NewWRLDPI.exe`, `WinDivert.dll`,
+     `WinDivert64.sys` ve `config.ini` yalnızca yöneticilerin yazabildiği
+     `C:\Program Files\NewWRLDPI` klasörüne kopyalanır ve servis oradan çalışır.
+     Kaldırırken bu klasör de silinir.
 - **Tek örnek kilidi** — Motor aynı anda yalnızca bir yerde (arayüz, arka plan ya da servis)
   çalışır; ikincisi başlatılmak istenirse uyarı verilir. (Servis kurulurken veya "Arka planda
   çalıştır" denince penceredeki motor kendiliğinden durdurulur.)
@@ -104,6 +108,9 @@ Betik, Windows'ta hazır bulunan C# derleyicisini
 | `--help` | Yardım |
 
 Ayarlar `build\config.ini` dosyasında saklanır (profil, bölme pozisyonları, DNS tercihi).
+Servis ise kendi kopyasını, `C:\Program Files\NewWRLDPI\config.ini` dosyasını okur: arayüzde
+ayar değiştirdikten sonra **"Servis olarak kur"** düğmesine yeniden basın (ayarlar kopyalanır,
+servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI` çalıştırın.
 
 ---
 
@@ -126,7 +133,8 @@ Kodda değişiklik sonrası (veya ilk kurulumda), **yönetici PowerShell** ile:
 ```powershell
 powershell -ExecutionPolicy Bypass -File guncelle.ps1
 ```
-Bu betik: eski servisi/süreçleri durdurur → yeniden derler → servisi QUIC açık olarak kurup başlatır.
+Bu betik: eski servisi/süreçleri durdurur → yeniden derler → dosyaları `C:\Program Files\NewWRLDPI`
+klasörüne kopyalayıp servisi oradan kurar ve başlatır.
 
 ---
 
