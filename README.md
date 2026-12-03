@@ -20,6 +20,13 @@ basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurul
   1. **Arayüz (varsayılan):** `NewWRLDPI.exe`
   2. **Arka planda tek sefer (penceresiz):** `NewWRLDPI.exe --background`
   3. **Windows servisi (açılışta otomatik):** `--install-service` / `--uninstall-service`
+     — Servis SYSTEM yetkisiyle çalıştığı için kurulumda `NewWRLDPI.exe`, `WinDivert.dll`,
+     `WinDivert64.sys` ve `config.ini` yalnızca yöneticilerin yazabildiği
+     `C:\Program Files\NewWRLDPI` klasörüne kopyalanır ve servis oradan çalışır.
+     Kaldırırken bu klasör de silinir.
+- **Tek örnek kilidi** — Motor aynı anda yalnızca bir yerde (arayüz, arka plan ya da servis)
+  çalışır; ikincisi başlatılmak istenirse uyarı verilir. (Servis kurulurken veya "Arka planda
+  çalıştır" denince penceredeki motor kendiliğinden durdurulur.)
 - **Hazır ISP profilleri:** Genel, Turkcell, Türk Telekom, Vodafone, Turknet.
 - **SNI farkında bölme** — TLS ClientHello içindeki sunucu adının tam üzerinden böler;
   bulunamazsa sabit pozisyonlara (örn. `1`) düşer.
@@ -101,6 +108,9 @@ Betik, Windows'ta hazır bulunan C# derleyicisini
 | `--help` | Yardım |
 
 Ayarlar `build\config.ini` dosyasında saklanır (profil, bölme pozisyonları, DNS tercihi).
+Servis ise kendi kopyasını, `C:\Program Files\NewWRLDPI\config.ini` dosyasını okur: arayüzde
+ayar değiştirdikten sonra **"Servis olarak kur"** düğmesine yeniden basın (ayarlar kopyalanır,
+servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI` çalıştırın.
 
 ---
 
@@ -114,6 +124,7 @@ Ayarlar `build\config.ini` dosyasında saklanır (profil, bölme pozisyonları, 
 | **Sürücü engellendi (1275)** | Güvenlik yazılımı WinDivert'i engelliyor; istisna ekleyin. |
 | **"Uygulama Denetimi ilkesi engelledi"** | Makinede WDAC/AppLocker imzasız exe'yi engelliyor. Exe'yi imzalayın veya ilkeye istisna ekleyin. |
 | **Web sitesi açılıyor ama uygulama açılmıyor** (Discord/Roblox app) | Uygulama QUIC kullanıyor. **"QUIC engelle (UDP 443)"** seçeneğini açık tutun; uygulama TCP'ye döner. |
+| **"Motor zaten çalışıyor" uyarısı** | Servis ya da arka plan süreci zaten çalışıyor. Önce onu durdurun ("Servisi kaldır" ya da Görev Yöneticisi), sonra yeniden deneyin. |
 | Bir site hâlâ açılmıyor | Profili değiştirin ya da bölme pozisyonunu deneyin (örn. `1`, `1,3`, `2`). |
 
 ## Güncelleme / yeniden kurulum
@@ -122,7 +133,8 @@ Kodda değişiklik sonrası (veya ilk kurulumda), **yönetici PowerShell** ile:
 ```powershell
 powershell -ExecutionPolicy Bypass -File guncelle.ps1
 ```
-Bu betik: eski servisi/süreçleri durdurur → yeniden derler → servisi QUIC açık olarak kurup başlatır.
+Bu betik: eski servisi/süreçleri durdurur → yeniden derler → dosyaları `C:\Program Files\NewWRLDPI`
+klasörüne kopyalayıp servisi oradan kurar ve başlatır.
 
 ---
 

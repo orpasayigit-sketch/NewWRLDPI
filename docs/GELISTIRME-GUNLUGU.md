@@ -1,0 +1,121 @@
+# NewWRLDPI — Geliştirme Günlüğü
+
+Günlük ajanın `gelistirme` dalında [EKSIKLER.md](EKSIKLER.md) maddeleri için yaptığı işler.
+En yeni kayıt en üsttedir.
+
+| Madde | Durum | Tarih | Commit |
+|---|---|---|---|
+| U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
+| U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-03 — U2: Servis Program Files'tan çalışıyor
+
+**Ne değişti**
+- `src/ServiceMode.cs` `ServiceControl`:
+  - Yeni `InstallDir` (`%ProgramFiles%\NewWRLDPI`). `Install()` önce var olan servisi
+    durdurup siler (`StopAndDelete`: `ServiceController` ile en fazla 15 sn bekler, sonra
+    `sc delete`), ardından `NewWRLDPI.exe` (çalışan exe, yeniden adlandırılmış olsa da),
+    `WinDivert.dll`, `WinDivert64.sys` ve varsa `config.ini` dosyalarını bu klasöre kopyalar
+    ve servisi oradan kaydeder. Gerekli dosya yoksa ya da kopyalama başarısızsa servis
+    **kurulmaz** (güvensiz klasöre geri düşülmez). Exe zaten Program Files'tan çalışıyorsa
+    kopyalama atlanır.
+  - `CopyWithRetry`: kilitli dosya için 10 × 500 ms dener; hedef aynı içerikteyse
+    (örn. sürücü yüklüyken kilitli `WinDivert64.sys`) kopyalamayı başarılı sayar.
+  - `Uninstall()`: servisi durdurup siler, ardından kurulum klasörünü siler (bu exe oradan
+    çalışmıyorsa; silinemezse mesajda yolu verir).
+  - Kurulum mesajına konum ve `sc create` çıktısı eklendi.
+- `src/Program.cs`: `--install-service` hata durumunda çökmek yerine mesaj yazıp 1 koduyla çıkar;
+  yardım metni güncellendi.
+- `guncelle.ps1`: servisi artık `build\` klasöründen `sc create` ile değil,
+  `build\NewWRLDPI.exe --install-service` ile (Program Files'a kopyalayarak) kurar; çıkış
+  kodunu denetler.
+- `README.md`: servis konumu, servisin hangi `config.ini`'yi okuduğu, `guncelle.ps1` açıklaması.
+
+**Yeni ayar:** yok (güvenlik düzeltmesi, doğrudan etkin).
+
+**Davranış değişikliği:** Servis artık `build\config.ini` değil
+`C:\Program Files\NewWRLDPI\config.ini` dosyasını okur. Arayüzde ayar değiştirince
+"Servis olarak kur"a yeniden basmak ayarları kopyalayıp servisi yeniden başlatır.
+
+**Derleme:** Yerelde mono `mcs -langversion:5` ile tüm `src/*.cs` hatasız derlendi.
+Dosya kopyalama/servis davranışı Windows'a özgü; yerelde çalıştırılamadı.
+
+**Windows'ta test**
+1. `build.ps1` ile derleyin. Exe'yi kullanıcı klasörüne (örn. İndirilenler) kopyalayıp
+   yönetici olarak açın.
+2. **Servis olarak kur** → mesajda `Konum: C:\Program Files\NewWRLDPI` görünmeli.
+   `sc qc NewWRLDPI` → `BINARY_PATH_NAME` = `"C:\Program Files\NewWRLDPI\NewWRLDPI.exe" --service`.
+   `sc query NewWRLDPI` → RUNNING. Klasörde exe, dll, sys, config.ini olmalı.
+3. `icacls "C:\Program Files\NewWRLDPI"` → `BUILTIN\Users` yalnızca `(RX)` olmalı.
+4. Servis çalışırken arayüzde bir ayar değiştirip yeniden **Servis olarak kur** → hata olmadan
+   yeniden kurulmalı; Program Files'taki `config.ini` yeni değeri içermeli.
+5. **Servisi kaldır** → servis silinmeli, `C:\Program Files\NewWRLDPI` silinmeli (sürücü hâlâ
+   yüklüyse "silinemedi" mesajı gelebilir; birkaç saniye sonra elle silinebilir).
+6. Yönetici PowerShell'de `guncelle.ps1` → "Servis konumu: C:\Program Files\NewWRLDPI",
+   durum Running.
+7. Eski kurulumdan geçiş: eski sürümle `build\` klasöründen kurulmuş servis varken yeni exe ile
+   **Servis olarak kur** → eski kayıt silinip Program Files'tan yeniden kurulmalı.
+
+**Bilinen riskler / kalan iş**
+- Program Files altında, yönetici olmayan birinin önceden oluşturduğu zayıf izinli bir
+  `NewWRLDPI` klasörü normalde olamaz (Users oraya klasör açamaz); ACL ayrıca sıfırlanmıyor.
+- `services.msc` açıkken `sc delete` servisi "silinmek üzere işaretli" bırakabilir ve
+  `sc create` 1072 hatası verir; çıktı artık mesajda görünür (U5 kapsamında ele alınabilir).
+- `sc` çıktısının başarı denetimi ve çökme sonrası yeniden başlatma hâlâ yok (U5).
+- `--install-service` penceresiz exe olduğu için komut satırında çıktı görünmez (önceden de böyleydi).
+
+**Sıradaki madde:** K1 (test altyapısı), ardından M1–M3.
+
+---
+
+## 2026-12-02 — U1: Tek örnek kilidi
+
+**Ne değişti**
+- Yeni `src/InstanceLock.cs`: oturumlar arası adlı mutex `Global\NewWRLDPI-Motor`.
+  `TryAcquire()` nesneyi ilk oluşturan için kilit döndürür, aksi halde `null`.
+  Mutex sahipliği iş parçacığına bağlı olduğundan (servis `OnStart`/`OnStop` farklı
+  iş parçacıklarında çağrılabilir) sahiplik değil nesnenin varlığı kilit olarak
+  kullanılır; tanıtıcı kapanınca (Dispose, süreç sonlanması, çökme) kilit kalkar.
+  SYSTEM servisinin oluşturduğu nesneye erişim reddedilirse (`UnauthorizedAccessException`)
+  bu da "dolu" sayılır.
+- `src/MainForm.cs` `StartEngine`: DNS ayarlanmadan ve motor açılmadan önce kilit alınır;
+  alınamazsa uyarı + günlük satırı, hiçbir şey başlatılmaz. `StopEngine` ve hata yolu
+  kilidi bırakır. `RunInBackground` ve `ServiceAction(install)` penceredeki motor
+  çalışıyorsa önce onu durdurur (yoksa devralan süreç kilidi alamazdı).
+- `src/Program.cs` `RunBackground`: kilit alınamazsa uyarı kutusu gösterip 2 koduyla çıkar;
+  kilit süreç boyunca statik alanda tutulur.
+- `src/ServiceMode.cs` `DpiService.OnStart`: kilit alınamazsa olay günlüğüne hata yazıp
+  istisna fırlatır (servis "başlatılamadı" olur); `OnStop` ve hata yolu kilidi bırakır.
+- `README.md`: özellik listesine ve sorun giderme tablosuna not.
+
+**Yeni ayar:** yok (hata düzeltmesi, doğrudan etkin).
+
+**Derleme:** Yerelde mono `mcs -langversion:5` ile tüm `src/*.cs` hatasız derlendi.
+`InstanceLock` için süreç içi küçük bir deneme (al → ikinci alma null → bırak → yeniden al)
+mono'da geçti. Windows'ta süreçler arası davranış elle denenmeli.
+
+**Windows'ta test**
+1. `build.ps1` ile derleyin. Servis kuruluysa önce `--uninstall-service`.
+2. Arayüzü açıp **Başlat** deyin. İkinci bir arayüz açıp **Başlat** deyin →
+   "Zaten çalışıyor" uyarısı gelmeli, ikinci pencerenin günlüğünde motor/DNS satırı olmamalı.
+3. Birinci pencerede **Durdur** → ikinci pencerede **Başlat** artık çalışmalı.
+4. Penceredeki motor çalışırken **Arka planda çalıştır** → pencerede "motor durduruluyor"
+   satırı, ardından arka plan süreci çalışmalı (Görev Yöneticisi'nde `NewWRLDPI` görünür).
+   Bu sırada pencereden **Başlat** → uyarı gelmeli.
+5. Arka plan sürecini Görev Yöneticisi'nden sonlandırın → pencereden **Başlat** çalışmalı
+   (kilit süreçle birlikte kalkar).
+6. **Servis olarak kur** → servis başlamalı (`sc query NewWRLDPI` = RUNNING). Pencereden
+   **Başlat** → uyarı gelmeli. `NewWRLDPI.exe --background` → uyarı kutusu gelip çıkmalı.
+7. Servis çalışmıyorken arayüzde **Başlat**, sonra `sc start NewWRLDPI` → servis başlatılamamalı,
+   Olay Görüntüleyicisi > Uygulama'da "motoru zaten calisiyor" hatası görünmeli.
+
+**Bilinen riskler / kalan iş**
+- `guncelle.ps1` servisi kurmadan önce tüm `NewWRLDPI` süreçlerini zaten sonlandırıyor; etkilenmez.
+- Arka plan sürecinin kilidi alamayınca gösterdiği uyarı, onu başlatan arayüzün
+  "Arka planda çalışmaya başladı" mesajıyla aynı anda görünebilir (yalnızca motor başka yerde
+  çalışıyorsa).
+- Mesaj metni ASCII; arayüzde Türkçe karakter olmadan görünür.
+
+**Sıradaki madde:** U2 (servisin kullanıcı tarafından yazılabilir klasörden SYSTEM olarak çalışması).

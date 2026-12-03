@@ -55,16 +55,20 @@ try {
     Write-Host "   DNS/DoH acik (set_dns=1)."
 } catch { Write-Host "   config.ini guncellenemedi: $($_.Exception.Message)" -ForegroundColor DarkYellow }
 
-Write-Host "3/4  Servis kuruluyor..." -ForegroundColor Cyan
-$bin = '\"' + $exe + '\" --service'
-sc.exe create NewWRLDPI binPath= "$bin" start= auto DisplayName= "NewWRLDPI DPI Engel Asma" | Out-Null
-sc.exe description NewWRLDPI "Giden TLS/HTTP istek paketlerini bolerek DPI engellemesini asar; QUIC'i dusurur." | Out-Null
+Write-Host "3/4  Servis kuruluyor (Program Files'a kopyalanir)..." -ForegroundColor Cyan
+# Servis SYSTEM olarak calistigi icin kullanici tarafindan yazilabilir build\
+# klasorunden degil, %ProgramFiles%\NewWRLDPI icinden calistirilir. Kopyalama
+# ve servis kaydini exe'nin kendisi yapar (config.ini de tasinir).
+$p = Start-Process -FilePath $exe -ArgumentList '--install-service' -Wait -PassThru
+if ($p.ExitCode -ne 0) { Write-Host "Servis kurulumu basarisiz (kod $($p.ExitCode))." -ForegroundColor Red }
 
-Write-Host "4/4  Servis baslatiliyor..." -ForegroundColor Cyan
-sc.exe start NewWRLDPI | Out-Null
+Write-Host "4/4  Servis durumu kontrol ediliyor..." -ForegroundColor Cyan
 Start-Sleep -Milliseconds 800
 $st = (Get-Service NewWRLDPI -ErrorAction SilentlyContinue).Status
+$installDir = Join-Path $env:ProgramFiles "NewWRLDPI"
 Write-Host ""
 Write-Host "TAMAM. Servis durumu: $st" -ForegroundColor Green
+Write-Host "Servis konumu: $installDir"
 Write-Host "Artik Discord/Roblox uygulamalarini acip deneyebilirsiniz."
-Write-Host "(Ayar degistirirseniz: build\config.ini duzenleyin, sonra:  Restart-Service NewWRLDPI )"
+Write-Host "(Ayar degistirirseniz: build\config.ini duzenleyip bu betigi yeniden calistirin;"
+Write-Host " ya da $installDir\config.ini duzenleyip:  Restart-Service NewWRLDPI )"

@@ -32,8 +32,17 @@ namespace NewWRLDPI
                     return RunBackground();
 
                 case "--install-service":
-                    Console.WriteLine(ServiceControl.Install());
-                    return 0;
+                    try
+                    {
+                        Console.WriteLine(ServiceControl.Install());
+                        return 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        // Cikis kodu guncelle.ps1 tarafindan denetlenir.
+                        Console.WriteLine("Servis kurulamadi: " + ex.Message);
+                        return 1;
+                    }
 
                 case "--uninstall-service":
                     Console.WriteLine(ServiceControl.Uninstall());
@@ -62,10 +71,28 @@ namespace NewWRLDPI
             }
         }
 
+        // Arka plan surecinin tek ornek kilidi; surec bitene kadar tutulur
+        // (statik alan, cop toplayicinin taniticiyi kapatmasini onler).
+        private static InstanceLock _backgroundLock;
+
         // Penceresiz tek-sefer calisma: motoru baslat, proses sonlandirilana
         // kadar beklet. (Gorev Yoneticisi'nden sonlandirinca durur.)
         private static int RunBackground()
         {
+            // Tek ornek kilidi: servis ya da baska bir pencere motoru zaten
+            // calistiriyorsa ikinci motoru baslatma (cift bolme olur).
+            _backgroundLock = InstanceLock.TryAcquire();
+            if (_backgroundLock == null)
+            {
+                try
+                {
+                    MessageBox.Show(InstanceLock.BUSY_MESSAGE, "NewWRLDPI",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                catch { }
+                return 2;
+            }
+
             try
             {
                 var cfg = AppConfig.Load();
@@ -97,6 +124,7 @@ namespace NewWRLDPI
             }
             catch (Exception ex)
             {
+                try { _backgroundLock.Dispose(); } catch { }
                 try
                 {
                     MessageBox.Show("Arka plan motoru baslatilamadi:\n" + ex.Message,
@@ -115,7 +143,7 @@ namespace NewWRLDPI
                 "  NewWRLDPI.exe                 Grafik arayuzu acar\n" +
                 "  NewWRLDPI.exe --background    Penceresiz calisir (kapatilana kadar)\n" +
                 "  NewWRLDPI.exe --service       Windows servisi olarak calisir\n" +
-                "  NewWRLDPI.exe --install-service    Servisi kurar ve baslatir\n" +
+                "  NewWRLDPI.exe --install-service    Servisi Program Files'a kurar ve baslatir\n" +
                 "  NewWRLDPI.exe --uninstall-service  Servisi kaldirir\n" +
                 "  NewWRLDPI.exe --set-dns 1.1.1.1    DNS sunucusunu ayarlar\n" +
                 "  NewWRLDPI.exe --reset-dns          DNS'i otomatige dondurur\n\n" +

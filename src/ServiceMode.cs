@@ -1,6 +1,7 @@
 // NewWRLDPI - Windows Servis modu ve servis kurulum yardimcisi
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.ServiceProcess;
 
 namespace NewWRLDPI
@@ -10,6 +11,7 @@ namespace NewWRLDPI
     {
         public const string SERVICE_NAME = "NewWRLDPI";
         private DpiEngine _engine;
+        private InstanceLock _lock;
 
         public DpiService()
         {
@@ -23,6 +25,12 @@ namespace NewWRLDPI
         {
             try
             {
+                // Tek ornek kilidi: GUI ya da arka plan sureci motoru zaten
+                // calistiriyorsa servis ikinci bir motor baslatmaz.
+                _lock = InstanceLock.TryAcquire();
+                if (_lock == null)
+                    throw new InvalidOperationException(InstanceLock.BUSY_MESSAGE);
+
                 var cfg = AppConfig.Load();
 
                 // DNS/DoH gerekliyse (Turkiye'de sart) servis basinda uygula.
@@ -40,6 +48,9 @@ namespace NewWRLDPI
             catch (Exception ex)
             {
                 TryEventLog("Baslatma hatasi: " + ex.Message, EventLogEntryType.Error);
+                try { if (_engine != null) _engine.Stop(); } catch { }
+                _engine = null;
+                ReleaseLock();
                 throw;
             }
         }
@@ -48,9 +59,17 @@ namespace NewWRLDPI
         {
             try { if (_engine != null) _engine.Stop(); } catch { }
             _engine = null;
+            ReleaseLock();
         }
 
         protected override void OnShutdown() { OnStop(); }
+
+        private void ReleaseLock()
+        {
+            InstanceLock l = _lock;
+            _lock = null;
+            if (l != null) l.Dispose();
+        }
 
         private static void TryEventLog(string msg, EventLogEntryType type)
         {
@@ -64,11 +83,38 @@ namespace NewWRLDPI
     }
 
     // sc.exe uzerinden servis kurar/kaldirir (ek bagimlilik gerektirmez).
+    //
+    // Guvenlik (U2): Servis SYSTEM yetkisiyle calisir. Exe'nin o an durdugu
+    // klasor (orn. Indirilenler) kullanici tarafindan yazilabilir oldugu icin
+    // servisi oradan calistirmak yerel yetki yukseltmeye aciktir (exe ya da
+    // WinDivert.dll degistirilebilir). Bu yuzden kurulumda gerekli dosyalar
+    // yalnizca yoneticilerin yazabildigi %ProgramFiles%\NewWRLDPI klasorune
+    // kopyalanir ve servis oradan calistirilir.
     internal static class ServiceControl
     {
+        // Servisle birlikte kopyalanan dosyalar (config.ini varsa ayrica).
+        private static readonly string[] InstallFiles =
+        {
+            "NewWRLDPI.exe", "WinDivert.dll", "WinDivert64.sys"
+        };
+
         private static string ExePath
         {
             get { return System.Reflection.Assembly.GetExecutingAssembly().Location; }
+        }
+
+        // Servis dosyalarinin kurulacagi korumali klasor.
+        public static string InstallDir
+        {
+            get
+            {
+                string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                if (string.IsNullOrEmpty(pf))
+                    pf = Environment.GetEnvironmentVariable("ProgramFiles");
+                if (string.IsNullOrEmpty(pf))
+                    throw new InvalidOperationException("Program Files klasoru bulunamadi.");
+                return Path.Combine(pf, "NewWRLDPI");
+            }
         }
 
         private static string RunSc(string args)
@@ -91,21 +137,154 @@ namespace NewWRLDPI
 
         public static string Install()
         {
-            // binPath, --service argumani ile exe'yi isaret eder. Ic tirnaklar kacisli.
-            string bin = "\\\"" + ExePath + "\\\" --service";
             string name = DpiService.SERVICE_NAME;
-            RunSc("create " + name + " binPath= \"" + bin + "\" start= auto DisplayName= \"NewWRLDPI DPI Engel Asma\"");
+            string srcDir = AppConfig.AppContextDir();
+            string dstDir = InstallDir;
+
+            // Eski servis varsa durdur ve sil; calisan exe kilitli olur ve
+            // yerine kopyalanamaz, ayrica "create" var olan servisi guncellemez.
+            StopAndDelete(name);
+
+            // Dosyalari korumali klasore kopyala. Basarisiz olursa servisi
+            // guvensiz klasorden kurmak yerine kurulumu durdur.
+            if (!SameDir(srcDir, dstDir))
+            {
+                foreach (string f in InstallFiles)
+                {
+                    string src = SourceOf(srcDir, f);
+                    if (!File.Exists(src))
+                        throw new FileNotFoundException("Kurulum icin gerekli dosya bulunamadi: " + src);
+                }
+                Directory.CreateDirectory(dstDir);
+                foreach (string f in InstallFiles)
+                    CopyWithRetry(SourceOf(srcDir, f), Path.Combine(dstDir, f));
+
+                // Ayarlar (pencerede kaydedilen config.ini) servise tasinir.
+                string cfg = Path.Combine(srcDir, "config.ini");
+                if (File.Exists(cfg))
+                    CopyWithRetry(cfg, Path.Combine(dstDir, "config.ini"));
+            }
+
+            string exe = Path.Combine(dstDir, "NewWRLDPI.exe");
+            // binPath, --service argumani ile exe'yi isaret eder. Ic tirnaklar kacisli.
+            string bin = "\\\"" + exe + "\\\" --service";
+            string created = RunSc("create " + name + " binPath= \"" + bin + "\" start= auto DisplayName= \"NewWRLDPI DPI Engel Asma\"");
             RunSc("description " + name + " \"Giden TLS/HTTP istek paketlerini bolerek DPI engellemesini asar.\"");
             string start = RunSc("start " + name);
-            return "Servis kuruldu ve baslatildi.\n" + start;
+            return "Servis kuruldu ve baslatildi.\n" +
+                "Konum: " + dstDir + "\n" +
+                "(Servis ayarlari bu klasordeki config.ini'den okunur; ayar degistirince servisi yeniden kurun.)\n" +
+                created + "\n" + start;
         }
 
         public static string Uninstall()
         {
             string name = DpiService.SERVICE_NAME;
-            RunSc("stop " + name);
-            string del = RunSc("delete " + name);
-            return "Servis durduruldu ve kaldirildi.\n" + del;
+            string del = StopAndDelete(name);
+            string msg = "Servis durduruldu ve kaldirildi.\n" + del;
+
+            // Kurulum klasorunu temizle (bu exe oradan calismiyorsa).
+            string dstDir;
+            try { dstDir = InstallDir; }
+            catch { return msg; }
+            if (Directory.Exists(dstDir) && !SameDir(AppConfig.AppContextDir(), dstDir))
+            {
+                if (TryDeleteDir(dstDir))
+                    msg += "\nKurulum klasoru silindi: " + dstDir;
+                else
+                    msg += "\nKurulum klasoru silinemedi (surucu hala yuklu olabilir), elle silebilirsiniz: " + dstDir;
+            }
+            return msg;
+        }
+
+        // Exe yeniden adlandirilmis olabilir; calisan exe'nin kendisi kopyalanir.
+        private static string SourceOf(string srcDir, string file)
+        {
+            if (file == "NewWRLDPI.exe") return ExePath;
+            return Path.Combine(srcDir, file);
+        }
+
+        // Servisi durdurup (durana kadar en fazla 15 sn bekleyerek) siler.
+        private static string StopAndDelete(string name)
+        {
+            try
+            {
+                using (var sc = new ServiceController(name))
+                {
+                    if (sc.Status != ServiceControllerStatus.Stopped)
+                    {
+                        if (sc.Status != ServiceControllerStatus.StopPending) sc.Stop();
+                        sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(15));
+                    }
+                }
+            }
+            catch (InvalidOperationException) { /* servis yok ya da durdurulamadi */ }
+            catch (System.ServiceProcess.TimeoutException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            return RunSc("delete " + name);
+        }
+
+        // Servis sureci durduktan sonra exe/surucu dosyasi kisa bir sure kilitli
+        // kalabilir; birkac kez dener. Hedef zaten ayni icerikteyse (orn.
+        // WinDivert64.sys surucu yukluyken kilitli) kopyalama gerekmez.
+        private static void CopyWithRetry(string src, string dst)
+        {
+            Exception last = null;
+            for (int i = 0; i < 10; i++)
+            {
+                try
+                {
+                    File.Copy(src, dst, true);
+                    return;
+                }
+                catch (IOException ex) { last = ex; }
+                catch (UnauthorizedAccessException ex) { last = ex; }
+                if (FilesEqual(src, dst)) return;
+                System.Threading.Thread.Sleep(500);
+            }
+            throw new IOException("Dosya kopyalanamadi: " + dst + " (" + (last != null ? last.Message : "") + ")");
+        }
+
+        private static bool FilesEqual(string a, string b)
+        {
+            try
+            {
+                if (!File.Exists(a) || !File.Exists(b)) return false;
+                byte[] x = File.ReadAllBytes(a);
+                byte[] y = File.ReadAllBytes(b);
+                if (x.Length != y.Length) return false;
+                for (int i = 0; i < x.Length; i++)
+                    if (x[i] != y[i]) return false;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static bool TryDeleteDir(string dir)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                try
+                {
+                    Directory.Delete(dir, true);
+                    return true;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                System.Threading.Thread.Sleep(500);
+            }
+            return !Directory.Exists(dir);
+        }
+
+        private static bool SameDir(string a, string b)
+        {
+            try
+            {
+                string fa = Path.GetFullPath(a).TrimEnd('\\', '/');
+                string fb = Path.GetFullPath(b).TrimEnd('\\', '/');
+                return string.Equals(fa, fb, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
         }
     }
 }
