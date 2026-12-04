@@ -63,10 +63,12 @@ jobs:
             - `dns-doh.ps1`, `OKU.txt`
 
             ### Tarayıcıda açılıyor ama uygulama açılmıyorsa (ör. Vodafone)
-            **Vodafone** profilini seçin (TTL'siz sahte paket: hatalı SEQ + sağlama, ters sıralı bölme)
-            ve **"Bağlantıyı test et"** ile sonucu görün. Olmazsa "Sahte paket yöntemi"ni değiştirip
-            yeniden test edin.
+            1. Servis kuruluysa önce **"Servisi kaldır"**.
+            2. **"Otomatik bul"**a basın (1-3 dk): 20 yöntem sırayla denenir, çalışan ilk yöntem
+               ayarlara uygulanır.
+            3. Bulunduysa **"Servis olarak kur"**. Hiçbiri geçmezse exe yanında oluşan
+               `tarama-sonucu.txt` dosyasını bir issue ile paylaşın.
 
-            Teknikler: TCP ClientHello bölme (ters sıra seçenekli), sahte paket desync
-            (TTL / hatalı SEQ / hatalı sağlama), QUIC engelleme, DNS-over-HTTPS.
-            Yönetici hakları gerekir.
+            Teknikler: TCP ClientHello bölme (SNI / sabit / SNI ortası, ters sıra seçenekli),
+            sahte paket desync (TTL / hatalı SEQ / hatalı sağlama / MD5 / ACK'siz), otomatik
+            strateji taraması, QUIC engelleme, DNS-over-HTTPS. Yönetici hakları gerekir.

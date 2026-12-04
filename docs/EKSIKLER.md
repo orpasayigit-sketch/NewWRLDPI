@@ -9,15 +9,15 @@
 | Öncelik | Açık | Kapanan |
 |---|---|---|
 | 🔴 Yüksek | 7 | 0 |
-| 🟠 Orta | 11 | 1 |
+| 🟠 Orta | 10 | 2 |
 | ⚪ Düşük | 9 | 0 |
-| **Toplam** | **27** | **1** |
+| **Toplam** | **26** | **2** |
 
 ## Şema
 
 ```mermaid
 flowchart LR
-    ROOT(["NewWRLDPI<br/>27 açık eksik"])
+    ROOT(["NewWRLDPI<br/>26 açık eksik"])
 
     ROOT --> MOTOR
     ROOT --> DNS
@@ -49,7 +49,7 @@ flowchart LR
         U1["U1 Tek örnek kilidi yok"]:::yuksek
         U2["U2 Servis yazılabilir klasörde"]:::yuksek
         U3["U3 Tepsi simgesi yok"]:::orta
-        U4["U4 Otomatik strateji testi yok"]:::orta
+        U4["U4 Otomatik strateji testi yok"]:::kapandi
         U5["U5 Servis kurulumu doğrulanmıyor"]:::orta
         U6["U6 Log dosyası / sürüm yok"]:::dusuk
         U7["U7 DPI farkındalığı, arayüz"]:::dusuk
@@ -112,7 +112,7 @@ Kesikli oklar birbirine bağlı maddeleri gösterir.
 | U1 | 🔴 Yüksek | Açık | Tek örnek kilidi yok. Servis çalışırken arayüzden "Başlat"a basılabiliyor; iki motor aynı paketleri işleyip çift bölme ve çift sahte paket üretiyor. | [src/Program.cs](../src/Program.cs) `Main`, [src/MainForm.cs](../src/MainForm.cs) `StartEngine` |
 | U2 | 🔴 Yüksek | Açık | Servis, exe o an nerede duruyorsa (örn. İndirilenler) oradan SYSTEM yetkisiyle çalışıyor. Klasör kullanıcı tarafından yazılabilir olduğu için yerel yetki yükseltmeye açık; klasör taşınınca servis de bozuluyor. Program Files'a kurulum adımı yok. | [src/ServiceMode.cs](../src/ServiceMode.cs) `ServiceControl.Install` |
 | U3 | 🟠 Orta | Açık | Tepsi simgesi yok. Arka plan modu yalnızca Görev Yöneticisi'nden durdurulabiliyor, çalışıp çalışmadığı görülemiyor. | [src/Program.cs](../src/Program.cs) `RunBackground` |
-| U4 | 🟠 Orta | Açık | Hangi ayarın işe yaradığını bulan otomatik test yok. ISP profilleri neredeyse aynı (yalnızca sabit pozisyon farkı); kullanıcı deneme-yanılma yapıyor. *Kısmen (2026-12-04, `2cbfedc`): elle "Bağlantıyı test et" düğmesi eklendi (`src/ConnTest.cs`) ve Vodafone profili artık farklı; yöntemleri kendiliğinden sırayla deneyen tarama hâlâ yok.* | [src/EngineOptions.cs](../src/EngineOptions.cs) `ForProfile` |
+| U4 | 🟠 Orta | Kapandı (2026-12-04, v1.2.0) | Hangi ayarın işe yaradığını bulan otomatik test yok. ISP profilleri neredeyse aynı (yalnızca sabit pozisyon farkı); kullanıcı deneme-yanılma yapıyor. *Kısmen (2026-12-04, `2cbfedc`): elle "Bağlantıyı test et" düğmesi eklendi (`src/ConnTest.cs`) ve Vodafone profili artık farklı; yöntemleri kendiliğinden sırayla deneyen tarama hâlâ yok.* *Çözüm (v1.2.0): "Otomatik bul" — `src/StrategyScan.cs` 20 adayı sırayla dener, ilk geçeni ayarlara uygular, `tarama-sonucu.txt` yazar.* | [src/EngineOptions.cs](../src/EngineOptions.cs) `ForProfile` |
 | U5 | 🟠 Orta | Açık | Servis kurulumu `sc` çıktısını kontrol etmeden "kuruldu ve başlatıldı" diyor. Çökme sonrası yeniden başlatma (failure) ayarı yok. | [src/ServiceMode.cs](../src/ServiceMode.cs) `ServiceControl.Install` |
 | U6 | ⚪ Düşük | Açık | Log dosyası yok (arka plan modunda hiçbir kayıt kalmıyor), exe'de sürüm bilgisi yok, güncelleme denetimi yok. Ayar okuma/yazma hataları sessizce yutuluyor. | [src/AppConfig.cs](../src/AppConfig.cs), [build.ps1](../build.ps1) |
 | U7 | ⚪ Düşük | Açık | Manifestte yüksek DPI yorumu var ama `dpiAware` öğesi yok; yerleşim sabit piksel. Motor çalışırken değiştirilen onay kutuları etkisiz ama etkin görünüyor. | [src/app.manifest](../src/app.manifest), [src/MainForm.cs](../src/MainForm.cs) |
@@ -142,6 +142,7 @@ Kesikli oklar birbirine bağlı maddeleri gösterir.
 |---|---|
 | 2026-12-02 | İlk sürüm: 28 madde (7 yüksek, 12 orta, 9 düşük). |
 | 2026-12-04 | Proje sahibiyle etkileşimli oturumda, doğrudan `main`'e (`2cbfedc`, sürüm v1.1.0): **M4 kapandı**; M3, U4, K4 kısmen (satırlardaki notlar). Sebep: Vodafone'da Discord uygulamasının açılmaması. Vodafone hattında henüz doğrulanmadı. `gelistirme` dalı için not: K1 testlerinde `tests/EngineOptionsTests.cs` Vodafone sabit bölmesini `1,3` bekliyor, yeni varsayılan `2`; `BuildFakeClientHello`'nun eski 5 parametreli imzası korundu. U1/U2 `main`'e birleşti ama burada hâlâ Açık görünüyor; haftalık analiz kapatacak. |
+| 2026-12-04 | Aynı oturum, `main`, sürüm v1.2.0: v1.1.0'daki Vodafone varsayımı sahada tutmadı (Vodafone hattında servis çalışırken 5 adresin 5'i RST). **U4 kapandı** (otomatik strateji taraması). M4'e ek yöntemler: `md5`, `noack` sahte paketleri, `snimid` bölme, `split_mode` ayarı; sahte SNI artık `aaaa…` yerine geçerli görünümlü bir ad (`www.….com`). `gelistirme` dalı için not: K1 testleri sahte SNI'nin `a` ile dolduğunu varsayıyorsa güncellenmeli. Vodafone'da çalışan yöntem hâlâ bilinmiyor; tarama sonucu bekleniyor. |
 
 ## Güncelleme kuralları
 

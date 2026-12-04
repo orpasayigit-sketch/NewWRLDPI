@@ -42,12 +42,14 @@ KURULUM/CALISTIRMA
        kismi DNS kacirmasidir ve bu secenek onu asar.
 
 TARAYICIDA ACILIYOR AMA UYGULAMA (Discord/Roblox) ACILMIYORSA
-  0) Servis kuruluysa once "Servisi kaldir" (ayni anda tek motor calisabilir).
-  1) "Sahte paket yontemi"ni "Hatali SEQ + saglama (TTL'siz)" yapin
-     (Vodafone profilinde zaten varsayilan).
-  2) "Baslat"a, sonra "Baglantiyi test et"e basin; gunlukte BASARILI/BASARISIZ gorunur.
-  3) Basarisizsa "Durdur" -> baska bir yontem secin -> "Baslat" -> yeniden test edin.
-  Calisan yontemi bulunca "Servis olarak kur" deyin (ayarlar servise kopyalanir).
+  (ya da "Baglantiyi test et" BASARISIZ diyorsa)
+  1) Servis kuruluysa once "Servisi kaldir" (ayni anda tek motor calisabilir).
+  2) "Otomatik bul"a basin ve bekleyin (1-3 dk). Program 20 yontemi sirayla dener;
+     gunlukte her biri icin GECTI / KALDI yazar.
+  3) "CALISAN YONTEM BULUNDU" yazarsa ayarlar kendiliginden yapilmistir:
+     "Servis olarak kur" deyin.
+  4) Hicbiri gecmezse bu klasorde olusan tarama-sonucu.txt dosyasini gelistiriciye
+     iletin (https://github.com/orpasayigit-sketch/NewWRLDPI/issues).
 
 DNS'I AYRICA DUZELTMEK ISTERSENIZ (opsiyonel)
   dns-doh.ps1 dosyasina sag tik -> "PowerShell ile calistir".

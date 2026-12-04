@@ -53,17 +53,7 @@ namespace NewWRLDPI
             string filter = _opt.BuildFilter();
             Emit("Filtre: " + filter);
             Emit("Profil: " + _opt.ProfileName + "  |  mod: " + _opt.Mode);
-            if (_opt.FakeDesync)
-            {
-                string fm = EngineOptions.FakeMethodsToString(_opt.FakeMethods);
-                Emit("Sahte paket: " + (fm.Length > 0 ? fm : "yok")
-                    + ((_opt.FakeMethods & FakeMethod.Ttl) != 0 ? " (TTL=" + _opt.FakeTtl + ")" : "")
-                    + "  |  ters sira: " + (_opt.ReverseFrag ? "acik" : "kapali"));
-            }
-            else
-            {
-                Emit("Sahte paket: kapali  |  ters sira: " + (_opt.ReverseFrag ? "acik" : "kapali"));
-            }
+            Emit("Strateji: " + _opt.Describe());
 
             _handle = NativeMethods.WinDivertOpen(filter, WinDivertLayer.Network, _opt.Priority, WinDivertFlags.None);
             if (_handle == NativeMethods.INVALID_HANDLE_VALUE)
@@ -245,8 +235,18 @@ namespace NewWRLDPI
                     if (sni + 3 < parsed.PayloadLength) positions.Add(sni + 3);
                 }
             }
-            if (positions.Count == 0 &&
-                (_opt.Mode == SplitMode.FixedPositions || _opt.Mode == SplitMode.Both))
+            else if (_opt.Mode == SplitMode.SniMid)
+            {
+                // Ilk bayt + alan adinin ortasi: ad iki segmente yarim yarim duser.
+                int nameLen;
+                int sni = PacketUtils.FindSni(packet, parsed, out nameLen);
+                if (sni > 0 && nameLen >= 2)
+                {
+                    positions.Add(1);
+                    positions.Add(sni + nameLen / 2);
+                }
+            }
+            if (positions.Count == 0 && _opt.Mode != SplitMode.SniBased)
             {
                 positions.AddRange(_opt.FixedSplitPositions);
             }
@@ -266,6 +266,8 @@ namespace NewWRLDPI
                 SendFake(packet, len, addr, parsed, FakeMethod.Ttl);
                 SendFake(packet, len, addr, parsed, FakeMethod.BadChecksum);
                 SendFake(packet, len, addr, parsed, FakeMethod.BadSeq);
+                SendFake(packet, len, addr, parsed, FakeMethod.Md5Sig);
+                SendFake(packet, len, addr, parsed, FakeMethod.NoAck);
             }
 
             // 2) Sonra gercek ClientHello — bolunmusse segmentler, degilse orijinal.
