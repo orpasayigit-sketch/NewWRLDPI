@@ -41,6 +41,14 @@ KURULUM/CALISTIRMA
   NOT: "DNS'i sifrele (DoH)" secenegi acik olmali - Turkiye'de engelin buyuk
        kismi DNS kacirmasidir ve bu secenek onu asar.
 
+TARAYICIDA ACILIYOR AMA UYGULAMA (Discord/Roblox) ACILMIYORSA
+  0) Servis kuruluysa once "Servisi kaldir" (ayni anda tek motor calisabilir).
+  1) "Sahte paket yontemi"ni "Hatali SEQ + saglama (TTL'siz)" yapin
+     (Vodafone profilinde zaten varsayilan).
+  2) "Baslat"a, sonra "Baglantiyi test et"e basin; gunlukte BASARILI/BASARISIZ gorunur.
+  3) Basarisizsa "Durdur" -> baska bir yontem secin -> "Baslat" -> yeniden test edin.
+  Calisan yontemi bulunca "Servis olarak kur" deyin (ayarlar servise kopyalanir).
+
 DNS'I AYRICA DUZELTMEK ISTERSENIZ (opsiyonel)
   dns-doh.ps1 dosyasina sag tik -> "PowerShell ile calistir".
   Geri almak:  powershell -ExecutionPolicy Bypass -File dns-doh.ps1 -Reset

@@ -17,9 +17,29 @@ namespace NewWRLDPI
         private CheckBox _blockQuic;
         private CheckBox _fakeDesync;
         private TextBox _fakeTtl;
+        private ComboBox _fakeMethod;
+        private CheckBox _reverseFrag;
         private CheckBox _setDns;
         private ComboBox _dns;
-        private Button _btnStart, _btnStop, _btnServiceInstall, _btnServiceRemove, _btnBackground, _btnDnsReset;
+        private Button _btnStart, _btnStop, _btnServiceInstall, _btnServiceRemove, _btnBackground, _btnDnsReset, _btnTest;
+
+        // "Sahte paket yöntemi" listesindeki secenekler (ad <-> deger ayni sirada).
+        private static readonly string[] MethodNames =
+        {
+            "Düşük TTL",
+            "Hatalı SEQ + sağlama (TTL'siz)",
+            "Yalnız hatalı SEQ",
+            "Yalnız hatalı sağlama",
+            "Hepsi birlikte"
+        };
+        private static readonly FakeMethod[] MethodValues =
+        {
+            FakeMethod.Ttl,
+            FakeMethod.BadSeq | FakeMethod.BadChecksum,
+            FakeMethod.BadSeq,
+            FakeMethod.BadChecksum,
+            FakeMethod.Ttl | FakeMethod.BadSeq | FakeMethod.BadChecksum
+        };
         private Label _status;
         private TextBox _log;
 
@@ -33,8 +53,8 @@ namespace NewWRLDPI
         private void BuildUi()
         {
             Text = "NewWRLDPI — DPI Engel Asma Araci";
-            Size = new Size(640, 640);
-            MinimumSize = new Size(560, 560);
+            Size = new Size(640, 720);
+            MinimumSize = new Size(560, 640);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Segoe UI", 9f);
             BackColor = Color.FromArgb(30, 32, 38);
@@ -85,6 +105,19 @@ namespace NewWRLDPI
             Controls.Add(_fakeTtl);
             y += 32;
 
+            AddLabel("Sahte paket yöntemi:", x, y + 3);
+            _fakeMethod = new ComboBox { Left = ctlX, Top = y, Width = 220, DropDownStyle = ComboBoxStyle.DropDownList };
+            _fakeMethod.Items.AddRange(MethodNames);
+            _fakeMethod.SelectedIndex = 0;
+            Controls.Add(_fakeMethod);
+            _reverseFrag = new CheckBox
+            {
+                Left = ctlX + 235, Top = y, Width = 200,
+                Text = "Parçaları ters sırada gönder", ForeColor = Color.Gainsboro
+            };
+            Controls.Add(_reverseFrag);
+            y += 32;
+
             _setDns = new CheckBox
             {
                 Left = ctlX, Top = y, Width = 160,
@@ -130,6 +163,13 @@ namespace NewWRLDPI
                 catch (Exception ex) { AppendLog("DNS geri alınamadı: " + ex.Message); }
             };
             Controls.Add(_btnDnsReset);
+            y += 44;
+
+            _btnTest = MakeButton("Bağlantıyı test et (Discord / Roblox)", ctlX, y, Color.FromArgb(50, 110, 120));
+            _btnTest.Width = 295;
+            _btnTest.Click += (s, e) => RunConnTest();
+            Controls.Add(_btnTest);
+            AddHint("Yöntem işe yarıyor mu?", ctlX + 305, y + 9);
             y += 44;
 
             _status = new Label
@@ -183,6 +223,10 @@ namespace NewWRLDPI
             _blockQuic.Checked = _cfg.BlockQuic;
             _fakeDesync.Checked = _cfg.FakeDesync;
             _fakeTtl.Text = _cfg.FakeTtl.ToString();
+            // Yontem/ters sira config.ini'de yoksa profil varsayilani kalir
+            // (yukarida profil secilince ApplyProfileDefaults ayarladi).
+            if (_cfg.FakeMethods.HasValue) SelectMethod(_cfg.FakeMethods.Value);
+            if (_cfg.ReverseFrag.HasValue) _reverseFrag.Checked = _cfg.ReverseFrag.Value;
             _setDns.Checked = _cfg.SetDnsOnStart;
             int di = Array.IndexOf(DnsHelper.Resolvers, _cfg.DnsPrimary);
             if (di >= 0) _dns.SelectedIndex = di;
@@ -192,6 +236,14 @@ namespace NewWRLDPI
         {
             var o = EngineOptions.ForProfile(_profile.Text);
             _split.Text = string.Join(",", o.FixedSplitPositions);
+            SelectMethod(o.FakeMethods);
+            _reverseFrag.Checked = o.ReverseFrag;
+        }
+
+        private void SelectMethod(FakeMethod m)
+        {
+            int i = Array.IndexOf(MethodValues, m);
+            _fakeMethod.SelectedIndex = i >= 0 ? i : MethodValues.Length - 1;
         }
 
         private void SaveUiToConfig()
@@ -203,6 +255,8 @@ namespace NewWRLDPI
             _cfg.FakeDesync = _fakeDesync.Checked;
             int ttlv;
             if (int.TryParse(_fakeTtl.Text.Trim(), out ttlv) && ttlv > 0 && ttlv <= 64) _cfg.FakeTtl = ttlv;
+            if (_fakeMethod.SelectedIndex >= 0) _cfg.FakeMethods = MethodValues[_fakeMethod.SelectedIndex];
+            _cfg.ReverseFrag = _reverseFrag.Checked;
             _cfg.SetDnsOnStart = _setDns.Checked;
             _cfg.DnsPrimary = _dns.Text;
             _cfg.Save();
@@ -246,7 +300,7 @@ namespace NewWRLDPI
 
                 _btnStart.Enabled = false;
                 _btnStop.Enabled = true;
-                _profile.Enabled = _split.Enabled = false;
+                _profile.Enabled = _split.Enabled = _fakeMethod.Enabled = _reverseFrag.Enabled = false;
                 UpdateStatus("çalışıyor");
             }
             catch (Exception ex)
@@ -272,7 +326,7 @@ namespace NewWRLDPI
             {
                 _btnStart.Enabled = true;
                 _btnStop.Enabled = false;
-                _profile.Enabled = _split.Enabled = true;
+                _profile.Enabled = _split.Enabled = _fakeMethod.Enabled = _reverseFrag.Enabled = true;
             }
             UpdateStatus("durduruldu");
         }
@@ -282,6 +336,58 @@ namespace NewWRLDPI
             InstanceLock l = _lock;
             _lock = null;
             if (l != null) l.Dispose();
+        }
+
+        // Discord/Roblox adreslerine TLS el sikismasi dener; sonucu log'a yazar.
+        // Ag islemleri arayuzu dondurmasin diye is parcaciginda calisir.
+        private void RunConnTest()
+        {
+            _btnTest.Enabled = false;
+
+            // Test hangi motorun arkasindan geciyor? Bu penceredeki motor degilse,
+            // tek ornek kilidini yoklayarak servis/arka plan surecini anla.
+            string where;
+            if (_engine != null && _engine.IsRunning)
+            {
+                where = "bu penceredeki motor çalışıyor";
+            }
+            else
+            {
+                InstanceLock probe = InstanceLock.TryAcquire();
+                if (probe == null)
+                {
+                    where = "motor servis / arka planda çalışıyor; sonuç ONUN kayıtlı ayarını gösterir, bu penceredeki seçimi değil";
+                }
+                else
+                {
+                    probe.Dispose();
+                    where = "DİKKAT: motor çalışmıyor; sonuç korumasız hattı gösterir";
+                }
+            }
+            AppendLog("Bağlantı testi başladı (" + where + ")...");
+
+            System.Threading.ThreadPool.QueueUserWorkItem(state =>
+            {
+                try
+                {
+                    int ok = 0;
+                    foreach (string host in ConnTest.Hosts)
+                    {
+                        string detail;
+                        bool good;
+                        try { good = ConnTest.TestHost(host, 6000, out detail); }
+                        catch (Exception ex) { good = false; detail = ex.Message; }
+                        if (good) ok++;
+                        AppendLog((good ? "  BAŞARILI   " : "  BAŞARISIZ  ") + host + "  " + detail);
+                    }
+                    int total = ConnTest.Hosts.Length;
+                    AppendLog("Test bitti: " + ok + "/" + total + " başarılı." + (ok < total
+                        ? " Başarısız olan varsa: 'Durdur' → 'Sahte paket yöntemi'ni değiştir → 'Başlat' → yeniden test et."
+                        : ""));
+                    BeginInvoke(new Action(() => { _btnTest.Enabled = true; }));
+                }
+                catch { /* pencere test surerken kapandi */ }
+            });
         }
 
         private void RunInBackground()

@@ -53,6 +53,17 @@ namespace NewWRLDPI
             string filter = _opt.BuildFilter();
             Emit("Filtre: " + filter);
             Emit("Profil: " + _opt.ProfileName + "  |  mod: " + _opt.Mode);
+            if (_opt.FakeDesync)
+            {
+                string fm = EngineOptions.FakeMethodsToString(_opt.FakeMethods);
+                Emit("Sahte paket: " + (fm.Length > 0 ? fm : "yok")
+                    + ((_opt.FakeMethods & FakeMethod.Ttl) != 0 ? " (TTL=" + _opt.FakeTtl + ")" : "")
+                    + "  |  ters sira: " + (_opt.ReverseFrag ? "acik" : "kapali"));
+            }
+            else
+            {
+                Emit("Sahte paket: kapali  |  ters sira: " + (_opt.ReverseFrag ? "acik" : "kapali"));
+            }
 
             _handle = NativeMethods.WinDivertOpen(filter, WinDivertLayer.Network, _opt.Priority, WinDivertFlags.None);
             if (_handle == NativeMethods.INVALID_HANDLE_VALUE)
@@ -248,20 +259,20 @@ namespace NewWRLDPI
 
             uint sent;
 
-            // 1) Once sahte ClientHello (dusuk TTL) — DPI'i yanlis SNI ile kandir.
+            // 1) Once sahte ClientHello(lar) — DPI'i yanlis SNI ile kandir. Secili her
+            //    yontem icin ayri bir sahte paket gider (sira: TTL, saglama, SEQ).
             if (doFake)
             {
-                var fake = PacketUtils.BuildFakeClientHello(packet, len, addr, parsed, _opt.FakeTtl);
-                if (fake != null)
-                {
-                    NativeMethods.WinDivertSend(_handle, fake.Item1, (uint)fake.Item2, out sent, fake.Item3);
-                    _faked++;
-                }
+                SendFake(packet, len, addr, parsed, FakeMethod.Ttl);
+                SendFake(packet, len, addr, parsed, FakeMethod.BadChecksum);
+                SendFake(packet, len, addr, parsed, FakeMethod.BadSeq);
             }
 
             // 2) Sonra gercek ClientHello — bolunmusse segmentler, degilse orijinal.
             if (segs != null && segs.Count >= 2)
             {
+                // Ters sira: once son parca. Sunucu TCP geregi dogru birlestirir.
+                if (_opt.ReverseFrag) segs.Reverse();
                 foreach (var s in segs)
                 {
                     if (!NativeMethods.WinDivertSend(_handle, s.Item1, (uint)s.Item2, out sent, s.Item3))
@@ -277,6 +288,17 @@ namespace NewWRLDPI
             }
 
             return true;
+        }
+
+        // Yontem secili degilse veya SNI bulunamadiysa hicbir sey gondermez.
+        private void SendFake(byte[] packet, int len, byte[] addr, ParsedPacket parsed, FakeMethod method)
+        {
+            if ((_opt.FakeMethods & method) == 0) return;
+            var fake = PacketUtils.BuildFakeClientHello(packet, len, addr, parsed, _opt.FakeTtl, method);
+            if (fake == null) return;
+            uint sent;
+            NativeMethods.WinDivertSend(_handle, fake.Item1, (uint)fake.Item2, out sent, fake.Item3);
+            _faked++;
         }
 
         private static string DescribeOpenError(int err)

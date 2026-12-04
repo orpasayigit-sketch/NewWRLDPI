@@ -12,6 +12,18 @@ namespace NewWRLDPI
         Both = 2            // once SNI, bulunamazsa sabit pozisyonlar
     }
 
+    // Sahte (decoy) ClientHello'nun sunucuya ulasmamasi / sunucuca atilmasi icin
+    // kullanilan yontem(ler). Birden fazlasi secilirse her biri icin AYRI bir
+    // sahte paket gonderilir (GoodbyeDPI'daki gibi).
+    [Flags]
+    internal enum FakeMethod
+    {
+        None = 0,
+        Ttl = 1,         // dusuk TTL: paket yolda olur (TTL yanlissa sunucuya ulasip baglantiyi bozabilir)
+        BadSeq = 2,      // gecmis SEQ/ACK: sunucu pencere disi diye atar (TTL'den bagimsiz)
+        BadChecksum = 4  // hatali TCP saglama toplami: sunucu atar (TTL'den bagimsiz)
+    }
+
     internal sealed class EngineOptions
     {
         // Hangi hedef portlar islenecek (varsayilan: HTTPS 443 + HTTP 80).
@@ -42,6 +54,16 @@ namespace NewWRLDPI
 
         // Sahte paketin TTL degeri. DPI'a ulasip sunucuya ulasmayacak kadar: ~3-8.
         public int FakeTtl = 5;
+
+        // Sahte paketin hangi yontem(ler)le "zararsiz" kilinacagi. Sabit TTL her
+        // hatta guvenli degildir: sunucu FakeTtl atlamadan yakinsa sahte paket
+        // sunucuya ulasir ve el sikismayi bozar (Vodafone'da Discord uygulamasinin
+        // acilmamasi). BadSeq/BadChecksum mesafeden bagimsizdir.
+        public FakeMethod FakeMethods = FakeMethod.Ttl;
+
+        // Bolunmus segmentleri ters sirada gonder (once son parca). Sirali
+        // birlestirme yapan DPI'lari sasirtir; sunucu TCP geregi dogru toplar.
+        public bool ReverseFrag = false;
 
         // WinDivert isleyici onceligi (daha yuksek = daha once). 0 = varsayilan.
         public short Priority = 0;
@@ -87,8 +109,12 @@ namespace NewWRLDPI
                     break;
 
                 case "vodafone":
+                    // GoodbyeDPI varsayilan modu (-9) esdegeri: TTL'siz sahte paket
+                    // (hatali SEQ + hatali saglama), ters sirali bolme, pozisyon 2.
                     o.Mode = SplitMode.Both;
-                    o.FixedSplitPositions = new List<int> { 1, 3 };
+                    o.FixedSplitPositions = new List<int> { 2 };
+                    o.FakeMethods = FakeMethod.BadSeq | FakeMethod.BadChecksum;
+                    o.ReverseFrag = true;
                     break;
 
                 case "turknet":
@@ -109,5 +135,32 @@ namespace NewWRLDPI
         {
             "Genel", "Turkcell", "Türk Telekom", "Vodafone", "Turknet"
         };
+
+        // FakeMethod <-> config.ini metni ("ttl", "seq", "chksum"; virgulle birlesir).
+        public static string FakeMethodsToString(FakeMethod m)
+        {
+            var parts = new List<string>();
+            if ((m & FakeMethod.Ttl) != 0) parts.Add("ttl");
+            if ((m & FakeMethod.BadSeq) != 0) parts.Add("seq");
+            if ((m & FakeMethod.BadChecksum) != 0) parts.Add("chksum");
+            return string.Join(",", parts.ToArray());
+        }
+
+        // Taninmayan/bos metinde null doner (cagiran profil varsayilanini kullanir).
+        public static FakeMethod? ParseFakeMethods(string s)
+        {
+            FakeMethod m = FakeMethod.None;
+            foreach (var part in (s ?? "").Split(','))
+            {
+                switch (part.Trim().ToLowerInvariant())
+                {
+                    case "ttl": m |= FakeMethod.Ttl; break;
+                    case "seq": m |= FakeMethod.BadSeq; break;
+                    case "chksum": m |= FakeMethod.BadChecksum; break;
+                }
+            }
+            if (m == FakeMethod.None) return null;
+            return m;
+        }
     }
 }

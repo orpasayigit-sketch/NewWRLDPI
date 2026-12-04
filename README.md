@@ -35,6 +35,14 @@ basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurul
   ama **SNI'si değiştirilmiş, düşük TTL'li** sahte bir ClientHello gönderilir. Sahte paket yoldaki
   DPI'a ulaşır ama düşük TTL yüzünden sunucuya varmaz; DPI akışı yanlış SNI ile işaretler ve
   ardından gelen gerçek paketi engellemez. (GoodbyeDPI'ın `--set-ttl` tekniğinin eşdeğeri.)
+- **TTL'siz sahte paket yöntemleri** — Sabit TTL her hatta güvenli değildir: sunucu yakınsa sahte
+  paket sunucuya **ulaşır** ve bağlantıyı bozar (tarayıcı açılır ama uygulama açılmaz). Bunun için
+  iki alternatif vardır; ikisinde de sahte paketi sunucu kendisi atar, mesafe önemli değildir:
+  **hatalı SEQ** (geçmiş sıra numarası) ve **hatalı sağlama toplamı** (GoodbyeDPI `--wrong-seq` /
+  `--wrong-chksum`). **Vodafone profili** bunları varsayılan kullanır.
+- **Ters sıralı bölme** — Parçalar sondan başa gönderilir; sunucu yine doğru birleştirir.
+- **Bağlantı testi** — Arayüzdeki düğme Discord/Roblox adreslerine gerçek TLS el sıkışması dener ve
+  seçili yöntemin o hatta işe yarayıp yaramadığını uygulamayı açmadan gösterir.
 - **QUIC engelleme (UDP 443)** — Discord, Roblox gibi **uygulamalar** önce QUIC dener; QUIC'te
   SNI engeli varsa bağlanamazlar. UDP 443 düşürülünce uygulama TCP+TLS'e geri döner ve bölme
   tekniği devreye girer. (Sesli sohbet farklı UDP portlarını kullandığı için etkilenmez.)
@@ -68,7 +76,8 @@ DoH kullanır.) Ardından uygulamaları tepsiden tamamen kapatıp yeniden açın
 4. Sunucu bunları standart TCP ile sorunsuz birleştirir; arada duran DPI ise ilk segmentte
    tam alan adını göremediği için eşleşmeyi kaçırır.
 
-> Hiçbir içerik sahtelenmez — yalnızca segment sınırları değişir.
+> Gerçek istek değiştirilmez — yalnızca segment sınırları değişir. Sahte paket desync açıksa,
+> ek olarak sunucuya ulaşmayan/sunucunun attığı bir aldatmaca paketi gönderilir.
 
 ---
 
@@ -112,6 +121,12 @@ Servis ise kendi kopyasını, `C:\Program Files\NewWRLDPI\config.ini` dosyasın�
 ayar değiştirdikten sonra **"Servis olarak kur"** düğmesine yeniden basın (ayarlar kopyalanır,
 servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI` çalıştırın.
 
+| `config.ini` anahtarı | Değer |
+|---|---|
+| `fake_method` | `ttl`, `seq`, `chksum` — virgülle birleştirilebilir (örn. `seq,chksum`). Yoksa profil varsayılanı. |
+| `fake_ttl` | `ttl` yöntemi için TTL (varsayılan `5`). |
+| `reverse_frag` | `1` = parçaları ters sırada gönder. Yoksa profil varsayılanı. |
+
 ---
 
 ## Sorun giderme
@@ -125,6 +140,7 @@ servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI`
 | **"Uygulama Denetimi ilkesi engelledi"** | Makinede WDAC/AppLocker imzasız exe'yi engelliyor. Exe'yi imzalayın veya ilkeye istisna ekleyin. |
 | **Web sitesi açılıyor ama uygulama açılmıyor** (Discord/Roblox app) | Uygulama QUIC kullanıyor. **"QUIC engelle (UDP 443)"** seçeneğini açık tutun; uygulama TCP'ye döner. |
 | **"Motor zaten çalışıyor" uyarısı** | Servis ya da arka plan süreci zaten çalışıyor. Önce onu durdurun ("Servisi kaldır" ya da Görev Yöneticisi), sonra yeniden deneyin. |
+| **Tarayıcıda açılıyor, uygulama açılmıyor / ancak zorlayınca açılıyor** (QUIC engelleme açıkken) | Sahte paket sunucuya ulaşıyor olabilir. Servis kuruluysa önce **"Servisi kaldır"**. **"Sahte paket yöntemi"**ni **"Hatalı SEQ + sağlama (TTL'siz)"** yapın (Vodafone profilinde varsayılan), **"Başlat"** → **"Bağlantıyı test et"**. Olmazsa sırayla "Yalnız hatalı SEQ", "Yalnız hatalı sağlama" ve TTL değerlerini (`3`, `4`, `6`) deneyin. Çalışanı bulunca **"Servis olarak kur"**. |
 | Bir site hâlâ açılmıyor | Profili değiştirin ya da bölme pozisyonunu deneyin (örn. `1`, `1,3`, `2`). |
 
 ## Güncelleme / yeniden kurulum

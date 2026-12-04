@@ -14,6 +14,10 @@ namespace NewWRLDPI
         public bool BlockQuic = true;
         public bool FakeDesync = true;
         public int FakeTtl = 5;
+        // null = config.ini'de yok -> secili profilin varsayilani kullanilir
+        // (eski kurulumlar guncellenince profil duzeltmelerini otomatik alsin).
+        public FakeMethod? FakeMethods = null;
+        public bool? ReverseFrag = null;
         public bool SetDnsOnStart = true;  // Turkiye'de DNS kacirmasi yaygin; DoH varsayilan acik
         public string DnsPrimary = "1.1.1.1";
         public string DnsSecondary = "8.8.8.8";
@@ -51,6 +55,8 @@ namespace NewWRLDPI
                 if (map.TryGetValue("block_quic", out s)) c.BlockQuic = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
                 if (map.TryGetValue("fake_desync", out s)) c.FakeDesync = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
                 if (map.TryGetValue("fake_ttl", out s)) { int tv; if (int.TryParse(s, out tv) && tv > 0) c.FakeTtl = tv; }
+                if (map.TryGetValue("fake_method", out s)) c.FakeMethods = EngineOptions.ParseFakeMethods(s);
+                if (map.TryGetValue("reverse_frag", out s)) c.ReverseFrag = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
                 if (map.TryGetValue("set_dns", out s)) c.SetDnsOnStart = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
                 if (map.TryGetValue("dns1", out s)) c.DnsPrimary = s;
                 if (map.TryGetValue("dns2", out s)) c.DnsSecondary = s;
@@ -76,6 +82,11 @@ namespace NewWRLDPI
                     "dns1=" + DnsPrimary,
                     "dns2=" + DnsSecondary
                 };
+                // Yalnizca acikca secildiyse yaz; yoksa profil varsayilani gecerli kalir.
+                if (FakeMethods.HasValue)
+                    lines.Add("fake_method=" + EngineOptions.FakeMethodsToString(FakeMethods.Value));
+                if (ReverseFrag.HasValue)
+                    lines.Add("reverse_frag=" + (ReverseFrag.Value ? "1" : "0"));
                 File.WriteAllLines(Path, lines);
             }
             catch { }
@@ -88,6 +99,8 @@ namespace NewWRLDPI
             o.BlockQuic = BlockQuic;
             o.FakeDesync = FakeDesync;
             o.FakeTtl = FakeTtl;
+            if (FakeMethods.HasValue) o.FakeMethods = FakeMethods.Value;
+            if (ReverseFrag.HasValue) o.ReverseFrag = ReverseFrag.Value;
             var pos = new List<int>();
             foreach (var part in (SplitPositions ?? "").Split(','))
             {

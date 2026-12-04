@@ -211,8 +211,22 @@ namespace NewWRLDPI
         // Dusuk TTL yuzunden sunucuya ulasmaz; yalnizca yoldaki DPI gorur ve akisi
         // yanlis SNI ile isaretler. Saglama toplamlari gecerli hesaplanir (DPI kabul etsin).
         // SNI bulunamazsa null doner (desync uygulanmaz).
+        //
+        // 'method' TEK bir yontem olmalidir; sahte paketin sunucuda etkisiz kalmasini
+        // o saglar:
+        //   Ttl         -> dusuk TTL, yolda olur (ttl parametresi kullanilir)
+        //   BadSeq      -> SEQ 10000, ACK 66000 geriye cekilir; sunucu pencere disi atar
+        //   BadChecksum -> TCP saglama toplami bilerek 1 eksik; sunucu atar
+        // BadSeq/BadChecksum'da TTL'e dokunulmaz (mesafeden bagimsiz, daha guvenli).
         public static Tuple<byte[], int, byte[]> BuildFakeClientHello(
             byte[] packet, int len, byte[] addr, ParsedPacket p, int ttl)
+        {
+            // Eski imza: yalnizca dusuk TTL yontemi.
+            return BuildFakeClientHello(packet, len, addr, p, ttl, FakeMethod.Ttl);
+        }
+
+        public static Tuple<byte[], int, byte[]> BuildFakeClientHello(
+            byte[] packet, int len, byte[] addr, ParsedPacket p, int ttl, FakeMethod method)
         {
             int sniRel = FindSniPosition(packet, p);
             if (sniRel <= 0) return null;
@@ -227,12 +241,31 @@ namespace NewWRLDPI
             for (int i = 0; i < nameLen && namePos + i < total; i++)
                 fake[namePos + i] = (byte)'a';             // SNI -> "aaaa..." (engelli degil)
 
-            if (ttl < 1) ttl = 1; if (ttl > 64) ttl = 64;
-            if (!p.IPv6) fake[8] = (byte)ttl;              // IPv4 TTL
-            else fake[7] = (byte)ttl;                       // IPv6 Hop Limit
+            int tcpOff = p.IpHeaderLen;
+
+            if (method == FakeMethod.Ttl)
+            {
+                if (ttl < 1) ttl = 1;
+                if (ttl > 64) ttl = 64;
+                if (!p.IPv6) fake[8] = (byte)ttl;          // IPv4 TTL
+                else fake[7] = (byte)ttl;                   // IPv6 Hop Limit
+            }
+            else if (method == FakeMethod.BadSeq)
+            {
+                // GoodbyeDPI --wrong-seq degerleri: SEQ -10000, ACK -66000.
+                WriteU32(fake, tcpOff + 4, unchecked(ReadU32(fake, tcpOff + 4) - 10000u));
+                WriteU32(fake, tcpOff + 8, unchecked(ReadU32(fake, tcpOff + 8) - 66000u));
+            }
 
             var faddr = (byte[])addr.Clone();
             NativeMethods.WinDivertHelperCalcChecksums(fake, (uint)total, faddr, 0);
+
+            if (method == FakeMethod.BadChecksum)
+            {
+                // Once dogru hesapla, sonra bilerek boz (GoodbyeDPI --wrong-chksum).
+                WriteU16(fake, tcpOff + 16, unchecked((ushort)(ReadU16(fake, tcpOff + 16) - 1)));
+            }
+
             return Tuple.Create(fake, total, faddr);
         }
     }

@@ -62,5 +62,11 @@ jobs:
             - `WinDivert.dll`, `WinDivert64.sys` — imzalı sürücü (LGPL/GPL)
             - `dns-doh.ps1`, `OKU.txt`
 
-            Teknikler: TCP ClientHello bölme, sahte paket (TTL) desync, QUIC engelleme,
-            DNS-over-HTTPS. Yönetici hakları gerekir.
+            ### Tarayıcıda açılıyor ama uygulama açılmıyorsa (ör. Vodafone)
+            **Vodafone** profilini seçin (TTL'siz sahte paket: hatalı SEQ + sağlama, ters sıralı bölme)
+            ve **"Bağlantıyı test et"** ile sonucu görün. Olmazsa "Sahte paket yöntemi"ni değiştirip
+            yeniden test edin.
+
+            Teknikler: TCP ClientHello bölme (ters sıra seçenekli), sahte paket desync
+            (TTL / hatalı SEQ / hatalı sağlama), QUIC engelleme, DNS-over-HTTPS.
+            Yönetici hakları gerekir.
