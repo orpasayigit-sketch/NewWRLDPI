@@ -143,6 +143,7 @@ servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI`
 | **Erişim engellendi (5)** | Programı **Yönetici** olarak çalıştırın. |
 | **Sürücü dosyası bulunamadı (2)** | `WinDivert.dll` ve `WinDivert64.sys` exe ile aynı klasörde olmalı. |
 | **Base Filtering Engine devre dışı (1753)** | `services.msc` → **Base Filtering Engine** servisini başlatın. |
+| **"Windows Filtreleme Platformu hatası 0x8032…"** (WinDivert açılamadı) | Program önce kendisi yeniden dener ve boşta kalan eski sürücüyü sıfırlar. Yine olursa: GoodbyeDPI / zapret gibi başka bir DPI aracını kapatın (servisini kaldırın) ve **bilgisayarı yeniden başlatın**. |
 | **Sürücü engellendi (1275)** | Güvenlik yazılımı WinDivert'i engelliyor; istisna ekleyin. |
 | **"Uygulama Denetimi ilkesi engelledi"** | Makinede WDAC/AppLocker imzasız exe'yi engelliyor. Exe'yi imzalayın veya ilkeye istisna ekleyin. |
 | **Web sitesi açılıyor ama uygulama açılmıyor** (Discord/Roblox app) | Uygulama QUIC kullanıyor. **"QUIC engelle (UDP 443)"** seçeneğini açık tutun; uygulama TCP'ye döner. |

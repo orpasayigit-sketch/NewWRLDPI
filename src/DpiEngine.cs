@@ -15,7 +15,8 @@ namespace NewWRLDPI
 {
     internal sealed class DpiEngine : IDisposable
     {
-        private readonly EngineOptions _opt;
+        // volatile: tarama sirasinda strateji motor kapatilmadan degistirilir (SetOptions).
+        private volatile EngineOptions _opt;
         private IntPtr _handle = NativeMethods.INVALID_HANDLE_VALUE;
         private IntPtr _quicHandle = NativeMethods.INVALID_HANDLE_VALUE;
         private Thread _worker;
@@ -40,6 +41,15 @@ namespace NewWRLDPI
             _opt = opt;
         }
 
+        // Calisan motorun stratejisini degistirir (bolme / sahte paket ayarlari).
+        // Yakalama filtresi ve QUIC engeli Start aninda belirlenir, burada degismez.
+        // Boylece otomatik tarama WinDivert'i her aday icin yeniden acip kapatmaz.
+        public void SetOptions(EngineOptions opt)
+        {
+            if (opt == null) throw new ArgumentNullException("opt");
+            _opt = opt;
+        }
+
         private void Emit(string msg)
         {
             var h = Log;
@@ -55,12 +65,7 @@ namespace NewWRLDPI
             Emit("Profil: " + _opt.ProfileName + "  |  mod: " + _opt.Mode);
             Emit("Strateji: " + _opt.Describe());
 
-            _handle = NativeMethods.WinDivertOpen(filter, WinDivertLayer.Network, _opt.Priority, WinDivertFlags.None);
-            if (_handle == NativeMethods.INVALID_HANDLE_VALUE)
-            {
-                int err = Marshal.GetLastWin32Error();
-                throw new InvalidOperationException(DescribeOpenError(err));
-            }
+            _handle = OpenWithRecovery(filter, _opt.Priority);
 
             _running = true;
             _worker = new Thread(Loop) { IsBackground = true, Name = "NewWRLDPI-Engine" };
@@ -303,8 +308,114 @@ namespace NewWRLDPI
             _faked++;
         }
 
+        // WinDivert'i acar. Onceki calismadan kalma surucu / WFP nesneleri yuzunden
+        // gecici hata alinirsa birkac kez dener; duzelmezse bos duran eski surucuyu
+        // durdurup (sc stop WinDivert) yeniden yukletir. Kalici hatada istisna firlatir.
+        private IntPtr OpenWithRecovery(string filter, short priority)
+        {
+            int err = 0;
+            for (int attempt = 1; attempt <= 7; attempt++)
+            {
+                IntPtr h = NativeMethods.WinDivertOpen(filter, WinDivertLayer.Network, priority, WinDivertFlags.None);
+                if (h != NativeMethods.INVALID_HANDLE_VALUE)
+                {
+                    if (attempt > 1) Emit("WinDivert " + attempt + ". denemede acildi.");
+                    return h;
+                }
+                err = Marshal.GetLastWin32Error();
+                if (!IsTransientOpenError(err)) break;
+
+                Emit("WinDivert acilamadi (" + ErrCode(err) + "), yeniden deneniyor (" + attempt + "/7)...");
+                if (attempt == 3)
+                {
+                    // Tek ornek kilidi sayesinde bu noktada baska bir NewWRLDPI motoru
+                    // calismiyor; surucuyu kullanan baska bir arac varsa durdurma
+                    // zaten basarisiz olur ve surucu yerinde kalir.
+                    Emit("Onceki calismadan kalan WinDivert surucusu durduruluyor (sc stop WinDivert)...");
+                    RunSc("stop WinDivert");
+                    Thread.Sleep(2000);
+                }
+                else
+                {
+                    Thread.Sleep(800);
+                }
+            }
+            throw new InvalidOperationException(DescribeOpenError(err) + DriverDiagnostics());
+        }
+
+        // Windows Filtreleme Platformu (0x8032xxxx) ve surucu servisinin gecis
+        // durumlarindan kaynaklanan, yeniden denemeyle gecebilen hatalar.
+        private static bool IsTransientOpenError(int err)
+        {
+            if ((unchecked((uint)err) >> 16) == 0x8032) return true;
+            switch (err)
+            {
+                case 31:    // ERROR_GEN_FAILURE
+                case 170:   // ERROR_BUSY
+                case 1056:  // ERROR_SERVICE_ALREADY_RUNNING
+                case 1061:  // ERROR_SERVICE_CANNOT_ACCEPT_CTRL
+                case 1072:  // ERROR_SERVICE_MARKED_FOR_DELETE
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static string ErrCode(int err)
+        {
+            return err < 0 ? "0x" + unchecked((uint)err).ToString("X8") : err.ToString();
+        }
+
+        private static string RunSc(string args)
+        {
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("sc.exe", args)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using (var p = System.Diagnostics.Process.Start(psi))
+                {
+                    string o = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(10000);
+                    return o;
+                }
+            }
+            catch (Exception ex) { return "sc calistirilamadi: " + ex.Message; }
+        }
+
+        // Hata mesajina eklenen kisa surucu durumu (uzaktan teshis icin).
+        private static string DriverDiagnostics()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (string args in new string[] { "query WinDivert", "qc WinDivert" })
+            {
+                foreach (string raw in RunSc(args).Split('\n'))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0) continue;
+                    if (line.IndexOf("STATE", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        line.IndexOf("BINARY_PATH_NAME", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        line.IndexOf("FAILED", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        sb.Append(" | ").Append(line);
+                    }
+                }
+            }
+            return sb.Length > 0 ? "  [WinDivert surucusu" + sb + "]" : "";
+        }
+
         private static string DescribeOpenError(int err)
         {
+            if ((unchecked((uint)err) >> 16) == 0x8032)
+            {
+                return "WinDivert acilamadi: Windows Filtreleme Platformu hatasi " + ErrCode(err) + ". "
+                    + "Onceki calismadan kalan surucu ya da baska bir WinDivert araci (GoodbyeDPI, zapret, bazi VPN'ler) "
+                    + "cakisiyor. Diger araclari kapatin; duzelmezse BILGISAYARI YENIDEN BASLATIP tekrar deneyin.";
+            }
             switch (err)
             {
                 case 5: return "Erisim engellendi (5): Programi Yonetici olarak calistirin.";
@@ -314,7 +425,8 @@ namespace NewWRLDPI
                 case 654: return "Uyumsuz WinDivert surucusu yuklu (654): sistemi yeniden baslatmayi deneyin.";
                 case 1275: return "Surucu guvenlik yazilimi tarafindan engellendi (1275).";
                 case 1753: return "Base Filtering Engine servisi devre disi (1753): BFE servisini baslatin.";
-                default: return "WinDivert acilamadi. Hata kodu: " + err;
+                case 1072: return "WinDivert surucu servisi silinmek uzere isaretli (1072): bilgisayari yeniden baslatin.";
+                default: return "WinDivert acilamadi. Hata kodu: " + ErrCode(err);
             }
         }
 

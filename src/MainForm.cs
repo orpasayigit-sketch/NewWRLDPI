@@ -348,6 +348,8 @@ namespace NewWRLDPI
                     catch (Exception ex) { AppendLog("DNS ayarlanamadı: " + ex.Message); }
                 }
 
+                WarnConflictingTools();
+
                 var opt = _cfg.ToEngineOptions();
                 _engine = new DpiEngine(opt);
                 _engine.Log += AppendLog;
@@ -495,16 +497,32 @@ namespace NewWRLDPI
             SetScanUi(true);
             AppendLog("Otomatik tarama başladı: " + StrategyScan.Candidates().Count
                 + " yöntem sırayla denenecek (1-3 dk). Bu sırada Discord/Roblox'u kullanmayın.");
+            WarnConflictingTools();
 
             System.Threading.ThreadPool.QueueUserWorkItem(state =>
             {
                 List<ScanResult> results = null;
                 string error = null;
-                try { results = StrategyScan.Run(AppendLog, () => _scanCancel); }
+                try
+                {
+                    string runError;
+                    results = StrategyScan.Run(AppendLog, () => _scanCancel, out runError);
+                    error = runError;
+                }
                 catch (Exception ex) { error = ex.Message; }
                 try { BeginInvoke(new Action(() => FinishScan(results, error))); }
                 catch { /* pencere tarama surerken kapandi */ }
             });
+        }
+
+        // GoodbyeDPI / zapret gibi baska bir DPI araci ayni anda calisiyorsa hem
+        // WinDivert'te cakisir hem de test sonuclarini bozar; kullaniciyi uyar.
+        private void WarnConflictingTools()
+        {
+            string tools = StrategyScan.ConflictingTools();
+            if (tools.Length > 0)
+                AppendLog("UYARI: Başka bir DPI aracı çalışıyor (" + tools + "). Sonuçları bozar ve WinDivert'te "
+                    + "çakışabilir; önce onu kapatın / servisini kaldırın.");
         }
 
         private void SetScanUi(bool scanning)
@@ -525,18 +543,19 @@ namespace NewWRLDPI
             _scanning = false;
             SetScanUi(false);
 
+            if (results == null) results = new List<ScanResult>();
+            SaveScanReport(results, error);
+
             if (error != null)
             {
-                AppendLog("Tarama HATASI: " + error);
+                AppendLog("Tarama HATASI (motor açılamadı, yöntemler denenemedi): " + error);
                 return;
             }
-            if (results == null || results.Count == 0)
+            if (results.Count == 0)
             {
                 AppendLog("Tarama iptal edildi.");
                 return;
             }
-
-            SaveScanReport(results);
 
             ScanResult first = results[0];
             if (!first.Candidate.EngineOn && first.AllOk)
@@ -569,14 +588,17 @@ namespace NewWRLDPI
         }
 
         // Tarama tablosunu exe yanina yazar (paylasmak icin). Yazilamazsa sessizce gecer.
-        private void SaveScanReport(List<ScanResult> results)
+        private void SaveScanReport(List<ScanResult> results, string error)
         {
             try
             {
                 var lines = new List<string>();
                 lines.Add("NewWRLDPI otomatik tarama - " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
                 lines.Add("Secili profil: " + _profile.Text);
+                string tools = StrategyScan.ConflictingTools();
+                if (tools.Length > 0) lines.Add("Calisan diger DPI araclari: " + tools);
                 foreach (ScanResult r in results) lines.Add(r.Line);
+                if (error != null) lines.Add("HATA: " + error);
                 string path = System.IO.Path.Combine(AppConfig.AppContextDir(), "tarama-sonucu.txt");
                 System.IO.File.WriteAllLines(path, lines.ToArray());
                 AppendLog("Tarama raporu kaydedildi: " + path);
