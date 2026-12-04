@@ -82,6 +82,18 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 Betik, Windows'ta hazır bulunan C# derleyicisini
 (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`) kullanır.
 
+### Testler
+
+```powershell
+powershell -ExecutionPolicy Bypass -File test.ps1
+```
+
+`tests\` klasöründeki birim testleri (paket ayrıştırma, SNI bulma, segment bölme, sahte
+ClientHello, filtre metni ve ISP profilleri) harici bir test çerçevesi olmadan aynı `csc.exe` ile
+`build\tests\NewWRLDPI.Tests.exe` olarak derlenip çalıştırılır. Yönetici hakkı gerekmez;
+sürücü yüklenmez (yalnızca `WinDivert.dll` içindeki sağlama toplamı yardımcısı kullanılır).
+GitHub Actions derlemesi de her gönderimde bu testleri çalıştırır.
+
 ## Çalıştırma
 
 `build` klasöründeki **`NewWRLDPI.exe` dosyasına sağ tık → Yönetici olarak çalıştır.**

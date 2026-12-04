@@ -5,8 +5,64 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-04 — K1: Test altyapısı
+
+**Ne değişti**
+- Yeni `tests/` klasörü (build.ps1 yalnızca `src/*.cs` derlediği için uygulamaya girmez):
+  - `tests/TestRunner.cs`: harici çerçevesiz çalıştırıcı (`TestRunner.Add`, `Main`) ve
+    `Assert` yardımcıları. Çıkış kodu 0/1. `WinDivert.dll` yüklenemezse
+    (`DllNotFoundException` / `EntryPointNotFoundException`) ilgili test "ATLANDI" sayılır;
+    `--no-skip` ile başarısız sayılır.
+  - `tests/TestPackets.cs`: alanları bilinen örnek TLS ClientHello (SNI, session id, GREASE
+    seçenekli) ve IPv4/IPv6 + TCP paket üreticileri; testte bağımsız IPv4 başlık ve TCP
+    (sahte başlıklı) sağlama toplamı doğrulayıcıları.
+  - `tests/PacketUtilsTests.cs` (27 test): `Parse` (IPv4/IPv6, IP/TCP seçenekleri, kısa,
+    UDP, yüksüz, bozuk veri ofseti, yanlış sürüm, uzunluk kırpma), `LooksLikeClientHello`,
+    `FindSniPosition` (temel, session id + GREASE, IPv6, SNI yok, kesik paketler, 500 rastgele
+    yükte çökmeme), `Split` (segment sayısı/uzunluk/sıra no — 2^32 sarması dahil — yük
+    birleşimi, değişmeyen başlık alanları, sağlama toplamları, pozisyon süzme/sıralama, IPv6
+    payload length, orijinalin değişmemesi), `BuildFakeClientHello` (SNI→'a', TTL/hop limit,
+    1..64 kırpma, sağlama toplamları, SNI yoksa null).
+  - `tests/EngineOptionsTests.cs` (6 test): `BuildFilter`, `BuildQuicFilter`, `ForProfile`
+    profilleri ve varsayılanları, `KnownProfiles` tutarlılığı. Not: filtre testi mevcut
+    `outbound and ip and tcp ...` metnini sabitler; M1 (IPv6) çözülürken güncellenmeli.
+- Yeni `test.ps1`: `PacketUtils.cs`, `EngineOptions.cs`, `NativeMethods.cs` + `tests/*.cs`
+  dosyalarını csc.exe ile `build\tests\NewWRLDPI.Tests.exe` (x64 konsol) olarak derler,
+  `native\x64\WinDivert.dll` kopyalar, `--no-skip` ile çalıştırır; hata varsa 1 ile çıkar.
+  Yeni bir `src/` dosyası test edilecekse betikteki `$underTest` listesine eklenmeli.
+- `.github/workflows/build.yml`: derlemeden sonra "Testler" adımı (`test.ps1`).
+- `README.md`: "Testler" bölümü.
+- `src/` altında hiçbir dosya değişmedi.
+
+**Yeni ayar:** yok.
+
+**Derleme:** Yerelde mono `mcs -langversion:5 -warn:2` ile test projesi hatasız derlendi ve
+çalıştı: 33 testten 27'si geçti, `WinDivert.dll` gerektiren 6 test (Split/BuildFake sağlama
+toplamlı yollar) Linux'ta atlandı. Bu 6 test Windows'ta (CI dahil) ilk kez çalışacak;
+`test.ps1` yerelde çalıştırılamadı.
+
+**Windows'ta test**
+1. PowerShell'de (yönetici gerekmez) `powershell -ExecutionPolicy Bypass -File test.ps1`.
+2. Beklenen: 33 satır `GECTI`, son satır `Toplam: 33  gecti: 33  basarisiz: 0  atlandi: 0`
+   ve yeşil "Tüm testler geçti.". Çıkış kodu `$LASTEXITCODE` = 0.
+3. GitHub Actions'ta `gelistirme` dalının `build` işinde "Testler" adımı yeşil olmalı.
+4. İsteğe bağlı: `src/PacketUtils.cs` içinde `FindSniPosition`'da `namePos = extBody + 5`
+   satırını `+ 4` yapıp `test.ps1` → SNI testleri başarısız olmalı (sonra geri alın).
+
+**Bilinen riskler / kalan iş**
+- Kaynak dosyalar BOM'suz UTF-8; `ForProfile` testindeki "Türk Telekom" / "türknet" dizeleri
+  `src/EngineOptions.cs` ile aynı biçimde okunduğu için kodlamadan bağımsız eşleşir.
+- CI'daki "Testler" adımı ilk kez çalışacak; Windows'a özgü bir sorun çıkarsa (örn. DLL
+  yükleme) ertesi gün önce bu düzeltilecek.
+- Gerçek tarayıcıdan alınmış (ML-KEM'li, çok segmentli) ClientHello örnekleri M2 ile eklenmeli.
+
+**Sıradaki madde:** M1 (IPv6 TCP işlenmiyor), ardından M2, M3.
 
 ---
 
