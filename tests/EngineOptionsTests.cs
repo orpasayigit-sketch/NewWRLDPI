@@ -10,6 +10,7 @@ namespace NewWRLDPI.Tests
         {
             TestRunner.Add("BuildFilter: varsayilan portlar", Filter_Default);
             TestRunner.Add("BuildFilter: bos port listesi tum TCP", Filter_NoPorts);
+            TestRunner.Add("BuildFilter: ipv6 acikken IPv4 + IPv6", Filter_IPv6);
             TestRunner.Add("BuildQuicFilter: giden UDP 443", Filter_Quic);
             TestRunner.Add("ForProfile: bilinen profiller", Profile_Known);
             TestRunner.Add("ForProfile: bilinmeyen / null profil Genel ayarlari", Profile_Unknown);
@@ -37,6 +38,16 @@ namespace NewWRLDPI.Tests
             Assert.Equal("outbound and ip and tcp and tcp.PayloadLength > 0 and tcp", o.BuildFilter(), "portsuz filtre");
         }
 
+        private static void Filter_IPv6()
+        {
+            var o = new EngineOptions();
+            Assert.True(!o.HandleIPv6, "IPv6 isleme varsayilan kapali");
+            o.HandleIPv6 = true;
+            Assert.Equal("outbound and (ip or ipv6) and tcp and tcp.PayloadLength > 0 and (tcp.DstPort == 80 or tcp.DstPort == 443)",
+                o.BuildFilter(), "ipv6 filtresi");
+            Assert.True(o.Describe().EndsWith("  ipv6"), "Describe ipv6 notu");
+        }
+
         private static void Filter_Quic()
         {
             Assert.Equal("outbound and udp and udp.DstPort == 443", new EngineOptions().BuildQuicFilter(), "QUIC filtresi");
@@ -56,7 +67,10 @@ namespace NewWRLDPI.Tests
             Check("superonline", SplitMode.Both, "1,2");
             Check("Türk Telekom", SplitMode.Both, "1");
             Check("TTNET", SplitMode.Both, "1");
-            Check("Vodafone", SplitMode.Both, "1,3");
+            Check("Vodafone", SplitMode.Both, "2");
+            var v = EngineOptions.ForProfile("Vodafone");
+            Assert.Equal((int)(FakeMethod.BadSeq | FakeMethod.BadChecksum), (int)v.FakeMethods, "Vodafone: sahte yontemler");
+            Assert.True(v.ReverseFrag, "Vodafone: ters sirali bolme");
             Check("Turknet", SplitMode.SniBased, "1");
             Check("  türknet ", SplitMode.SniBased, "1");
         }

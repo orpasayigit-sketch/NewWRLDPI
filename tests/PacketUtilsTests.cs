@@ -14,6 +14,7 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("Parse: IPv4 ClientHello alanlari", Parse_IPv4_Fields);
             TestRunner.Add("Parse: IPv4 + TCP secenekleri", Parse_IPv4_WithOptions);
             TestRunner.Add("Parse: IPv6 ClientHello alanlari", Parse_IPv6_Fields);
+            TestRunner.Add("Parse: IPv6 uzanti basligi / kisa paket gecersiz", Parse_IPv6_Unsupported);
             TestRunner.Add("Parse: 20 bayttan kisa paket gecersiz", Parse_TooShort);
             TestRunner.Add("Parse: TCP olmayan protokol gecersiz", Parse_NotTcp);
             TestRunner.Add("Parse: yuksuz paket gecersiz", Parse_NoPayload);
@@ -42,7 +43,7 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("Split: IPv6 segmentleri", Split_IPv6);
 
             // --- BuildFakeClientHello (WinDivert.dll gerekir) ---
-            TestRunner.Add("BuildFake: SNI 'a' ile degisir, TTL ayarlanir", Fake_IPv4);
+            TestRunner.Add("BuildFake: SNI gecerli gorunumlu adla degisir, TTL ayarlanir", Fake_IPv4);
             TestRunner.Add("BuildFake: TTL 1..64 araligina sikistirilir", Fake_TtlClamp);
             TestRunner.Add("BuildFake: IPv6 hop limit", Fake_IPv6);
             TestRunner.Add("BuildFake: SNI yoksa null", Fake_NoSni);
@@ -95,6 +96,20 @@ namespace NewWRLDPI.Tests
             Assert.Equal(32, p.TcpHeaderLen, "TCP basligi");
             Assert.Equal(56, p.PayloadOffset, "yuk ofseti");
             Assert.Equal(hello.Length, p.PayloadLength, "yuk uzunlugu");
+        }
+
+        // M1: IPv6 isleme acildiginda uzanti basligi tasiyan ya da kesik IPv6
+        // paketleri ayristirilmamali (motor bunlari degistirmeden gecirir).
+        private static void Parse_IPv6_Unsupported()
+        {
+            byte[] pkt = TestPackets.IPv6Tcp(TestPackets.ClientHello(Sni, 0, false), 443, 1);
+            byte[] ext = (byte[])pkt.Clone();
+            ext[6] = 0;   // Next Header = Hop-by-Hop secenekleri
+            Assert.False(PacketUtils.Parse(ext, ext.Length, true).IsValid, "uzanti basligi");
+            Assert.False(PacketUtils.Parse(pkt, 39, true).IsValid, "40 bayttan kisa");
+            Assert.False(PacketUtils.Parse(pkt, 59, true).IsValid, "TCP basligi kesik");
+            // Ayni baytlar IPv4 sanilarak ayristirilmamali (surum alani 6).
+            Assert.False(PacketUtils.Parse(pkt, pkt.Length, false).IsValid, "IPv4 olarak");
         }
 
         private static void Parse_IPv6_Fields()
@@ -360,8 +375,18 @@ namespace NewWRLDPI.Tests
             int nameAbs = p.PayloadOffset + sni;
             int nameLen = TestPackets.Ascii(Sni).Length;
 
+            // Alan adi ayni uzunlukta, gecerli gorunumlu ve farkli bir adla degismeli
+            // (orn. "discord.com" -> "www.ver.com").
+            bool differs = false;
             for (int i = 0; i < nameLen; i++)
-                Assert.Equal('a', f[nameAbs + i], "SNI baytlari 'a' olmali");
+            {
+                byte c = f[nameAbs + i];
+                Assert.True((c >= (byte)'a' && c <= (byte)'z') || c == (byte)'.', "SNI bayti harf/nokta olmali: " + c);
+                if (c != pkt[nameAbs + i]) differs = true;
+            }
+            Assert.True(differs, "SNI degismeli");
+            Assert.Equal("www.", System.Text.Encoding.ASCII.GetString(f, nameAbs, 4), "sahte SNI 'www.' ile baslamali");
+            Assert.Equal(".com", System.Text.Encoding.ASCII.GetString(f, nameAbs + nameLen - 4, 4), "sahte SNI '.com' ile bitmeli");
             // Alan adi disindaki yuk ayni kalmali.
             Assert.BytesEqual(pkt, p.PayloadOffset, f, p.PayloadOffset, sni, "SNI oncesi yuk");
             Assert.BytesEqual(pkt, nameAbs + nameLen, f, nameAbs + nameLen, pkt.Length - nameAbs - nameLen, "SNI sonrasi yuk");

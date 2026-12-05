@@ -75,7 +75,9 @@ DoH kullanır.) Ardından uygulamaları tepsiden tamamen kapatıp yeniden açın
 ## Nasıl çalışır?
 
 1. [WinDivert](https://github.com/basil00/WinDivert) ile yalnızca şu paketler yakalanır:
-   `outbound and tcp and tcp.PayloadLength > 0 and (tcp.DstPort == 80 or 443)`.
+   `outbound and ip and tcp and tcp.PayloadLength > 0 and (tcp.DstPort == 80 or tcp.DstPort == 443)`.
+   Burada `ip` yalnızca IPv4 demektir; IPv6 bağlantılar ancak `config.ini`'de `ipv6=1` ile
+   işlenir (filtre `(ip or ipv6)` olur, bkz. aşağıdaki tablo).
 2. Paket TLS ClientHello / HTTP isteği ise, yük içinde bir veya birkaç pozisyonda **bölünür.**
 3. Her parça; IP toplam uzunluğu ve TCP sıra numarası düzeltilip, sağlama toplamları
    WinDivert yardımcısıyla yeniden hesaplanarak **ayrı birer geçerli TCP segmenti** olarak gönderilir.
@@ -145,6 +147,7 @@ servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI`
 | `split_mode` | `both` (önce SNI, yoksa sabit), `sni`, `fixed`, `snimid` (1. bayt + SNI ortası). Yoksa profil varsayılanı. |
 | `fake_ttl` | `ttl` yöntemi için TTL (varsayılan `5`). |
 | `reverse_frag` | `1` = parçaları ters sırada gönder. Yoksa profil varsayılanı. |
+| `ipv6` | `1` = IPv6 TCP bağlantılarını da işle (deneysel, varsayılan `0`). Kapalıyken IPv6 üzerinden giden bağlantılara hiçbir teknik uygulanmaz; hattınızda IPv6 varsa ve bazı siteler hâlâ açılmıyorsa deneyin. Uzantı başlığı taşıyan IPv6 paketleri değiştirilmeden geçer. |
 
 ---
 

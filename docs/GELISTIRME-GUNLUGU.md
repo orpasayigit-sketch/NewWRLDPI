@@ -5,9 +5,67 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M1 | Çözüldü (varsayılan kapalı, `ipv6=1`) | 2026-12-05 | M1: IPv6 TCP islemeyi ayarla ac |
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-05 — M1: IPv6 TCP işleme (varsayılan kapalı)
+
+**Önce: birleştirme sonrası test düzeltmesi.** `origin/main` (v1.1.0–v1.2.1) `gelistirme`'ye
+çakışmasız birleşti, ancak K1 testlerinden biri yerelde başarısız oldu (Vodafone sabit bölmesi
+`1,3` bekleniyordu, yeni değer `2`); sahte SNI'nin `a` ile dolduğunu varsayan `BuildFake`
+testleri de Windows CI'da düşecekti. İkisi bu commit'te yeni davranışa göre güncellendi:
+- `tests/EngineOptionsTests.cs` `Profile_Known`: Vodafone `2`, ayrıca `seq,chksum` ve ters
+  sıralı bölme denetleniyor.
+- `tests/PacketUtilsTests.cs` `CheckFake`: sahte ad aynı uzunlukta, yalnızca harf/nokta,
+  orijinalden farklı, `www.` ile başlıyor ve `.com` ile bitiyor (`discord.com` → `www.nma.com`).
+
+**Ne değişti (M1)**
+- `src/EngineOptions.cs`: yeni `HandleIPv6` alanı (varsayılan `false`). `BuildFilter` açıkken
+  `outbound and (ip or ipv6) and tcp ...`, kapalıyken eskisi gibi `outbound and ip and tcp ...`
+  üretir. `Describe()` açıkken sona `ipv6` ekler (günlükteki "Strateji:" satırında görünür).
+- `src/AppConfig.cs`: `ipv6` anahtarı okunur/yazılır, `ToEngineOptions` motora aktarır.
+- Motor tarafında kod değişikliği gerekmedi: `DpiEngine.TrySplitAndSend` adresteki IPv6
+  bayrağını zaten okuyor; `PacketUtils.Parse` / `Split` / `BuildFakeClientHello` IPv6
+  (payload length, hop limit) dallarını zaten içeriyor ve K1 testleriyle kapsanıyor. Uzantı
+  başlığı (Next Header ≠ 6) olan veya kesik IPv6 paketleri `Parse`'ta geçersiz sayılır ve
+  değiştirilmeden gönderilir.
+- Otomatik tarama (`StrategyScan`) ve bağlantı testi (`ConnTest`) yalnızca IPv4 kullandığı için
+  bu ayardan etkilenmez.
+- Yeni testler: `BuildFilter: ipv6 acikken IPv4 + IPv6`, `Parse: IPv6 uzanti basligi / kisa paket gecersiz`.
+- `README.md`: "Nasıl çalışır?" filtre metni koddakiyle eşitlendi (K4'ün bir parçası), `ipv6`
+  anahtarı ayar tablosuna eklendi.
+
+**Yeni ayar:** `config.ini` → `ipv6=0` (varsayılan kapalı; `1` = IPv6 TCP de işlenir).
+Arayüzde onay kutusu yok; dosyadan açılır. Arayüz ayarları kaydederken değeri korur.
+
+**Derleme:** Yerelde mono `mcs -langversion:5 -warn:2` ile tüm `src/*.cs` ve test projesi
+hatasız derlendi. Testler: 35 testten 29'u geçti, 0 başarısız, `WinDivert.dll` gerektiren 6 test
+Linux'ta atlandı (sahte ad üretimi ayrıca yansıma ile denendi: `www.nma.com`).
+
+**Windows'ta test**
+1. `powershell -ExecutionPolicy Bypass -File test.ps1` → 35/35 geçmeli.
+2. `build.ps1`, sonra arayüzü açıp bir kez **Başlat/Durdur** (config.ini'ye `ipv6=0` yazılır).
+3. IPv6'nın hatta olup olmadığına bakın: `Test-NetConnection -ComputerName discord.com -Port 443`
+   ve `curl.exe -6 -sI https://discord.com` (yanıt geliyorsa hat IPv6'lı).
+4. `build\config.ini` içinde `ipv6=1` yapın, arayüzde **Başlat** → günlükte
+   `Filtre: outbound and (ip or ipv6) and tcp ...` ve `Strateji: ... ipv6` görünmeli.
+5. `curl.exe -6 -sI https://discord.com` ve tarayıcıda engelli bir site deneyin; motor durunca
+   "bolunen" / "sahte" sayaçları IPv6 bağlantılarla da artmalı.
+6. Sorun olursa `ipv6=0` yapıp yeniden başlatın (eski davranış). Servis için ayarı değiştirdikten
+   sonra **Servis olarak kur**'a yeniden basın.
+
+**Bilinen riskler / kalan iş**
+- Varsayılan kapalı olduğu için IPv6'lı hatlarda sorun sürüyor; proje sahibi denedikten sonra
+  varsayılanı açmak ayrı bir karar (tek satır: `EngineOptions.HandleIPv6`).
+- IPv6'da sabit TTL (hop limit) yöntemi IPv4'teki gibi mesafeye duyarlı (M3).
+- QUIC engeli zaten IPv4+IPv6 idi; değişmedi.
+- D6 (IPv6 DNS hep Cloudflare) ayrı madde.
+
+**Sıradaki madde:** M2 (çok segmentli ClientHello), ardından M3.
 
 ---
 

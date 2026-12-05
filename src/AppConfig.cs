@@ -19,6 +19,7 @@ namespace NewWRLDPI
         public FakeMethod? FakeMethods = null;
         public bool? ReverseFrag = null;
         public SplitMode? Mode = null;
+        public bool HandleIPv6 = false;    // IPv6 TCP isleme (M1); deneme asamasinda, varsayilan kapali
         public bool SetDnsOnStart = true;  // Turkiye'de DNS kacirmasi yaygin; DoH varsayilan acik
         public string DnsPrimary = "1.1.1.1";
         public string DnsSecondary = "8.8.8.8";
@@ -59,6 +60,7 @@ namespace NewWRLDPI
                 if (map.TryGetValue("fake_method", out s)) c.FakeMethods = EngineOptions.ParseFakeMethods(s);
                 if (map.TryGetValue("split_mode", out s)) c.Mode = EngineOptions.ParseSplitMode(s);
                 if (map.TryGetValue("reverse_frag", out s)) c.ReverseFrag = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
+                if (map.TryGetValue("ipv6", out s)) c.HandleIPv6 = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
                 if (map.TryGetValue("set_dns", out s)) c.SetDnsOnStart = s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
                 if (map.TryGetValue("dns1", out s)) c.DnsPrimary = s;
                 if (map.TryGetValue("dns2", out s)) c.DnsSecondary = s;
@@ -80,6 +82,7 @@ namespace NewWRLDPI
                     "block_quic=" + (BlockQuic ? "1" : "0"),
                     "fake_desync=" + (FakeDesync ? "1" : "0"),
                     "fake_ttl=" + FakeTtl,
+                    "ipv6=" + (HandleIPv6 ? "1" : "0"),
                     "set_dns=" + (SetDnsOnStart ? "1" : "0"),
                     "dns1=" + DnsPrimary,
                     "dns2=" + DnsSecondary
@@ -103,6 +106,7 @@ namespace NewWRLDPI
             o.BlockQuic = BlockQuic;
             o.FakeDesync = FakeDesync;
             o.FakeTtl = FakeTtl;
+            o.HandleIPv6 = HandleIPv6;
             if (FakeMethods.HasValue) o.FakeMethods = FakeMethods.Value;
             if (ReverseFrag.HasValue) o.ReverseFrag = ReverseFrag.Value;
             if (Mode.HasValue) o.Mode = Mode.Value;

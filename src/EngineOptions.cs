@@ -68,6 +68,13 @@ namespace NewWRLDPI
         // birlestirme yapan DPI'lari sasirtir; sunucu TCP geregi dogru toplar.
         public bool ReverseFrag = false;
 
+        // IPv6 TCP baglantilarini da isle. WinDivert filtresinde "ip" yalnizca IPv4
+        // demektir; bu kapaliyken IPv6 uzerinden giden ClientHello'lar hic yakalanmaz
+        // (DoH AAAA kayitlarini da cozdugu icin IPv6'li hatlarda baglantilar
+        // korumasiz gider). Uzanti basligi tasiyan IPv6 paketleri ayristirilamaz ve
+        // oldugu gibi gecirilir. Yeni: varsayilan KAPALI (config.ini: ipv6=1).
+        public bool HandleIPv6 = false;
+
         // WinDivert isleyici onceligi (daha yuksek = daha once). 0 = varsayilan.
         public short Priority = 0;
 
@@ -82,7 +89,8 @@ namespace NewWRLDPI
             foreach (int p in Ports)
                 portConds.Add("tcp.DstPort == " + p);
             string portPart = portConds.Count > 0 ? "(" + string.Join(" or ", portConds) + ")" : "tcp";
-            return "outbound and ip and tcp and tcp.PayloadLength > 0 and " + portPart;
+            string ipPart = HandleIPv6 ? "(ip or ipv6)" : "ip";
+            return "outbound and " + ipPart + " and tcp and tcp.PayloadLength > 0 and " + portPart;
         }
 
         // QUIC dusurme icin filtre (giden UDP 443, IPv4 + IPv6).
@@ -204,7 +212,8 @@ namespace NewWRLDPI
             return "bolme=" + SplitModeToString(Mode)
                 + " [" + string.Join(",", FixedSplitPositions) + "]"
                 + (ReverseFrag ? " ters" : "")
-                + "  sahte=" + fm;
+                + "  sahte=" + fm
+                + (HandleIPv6 ? "  ipv6" : "");
         }
     }
 }
