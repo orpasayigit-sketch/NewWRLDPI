@@ -115,6 +115,15 @@ namespace NewWRLDPI
         // Bulunamazsa -1 doner. Amac: bolmeyi tam sunucu adinin uzerine denk getirmek.
         public static int FindSniPosition(byte[] packet, ParsedPacket p)
         {
+            int nameLen;
+            return FindSni(packet, p, out nameLen);
+        }
+
+        // FindSniPosition ile ayni; ek olarak alan adinin bu paketteki bayt
+        // sayisini verir (ad paket sonunda kesiliyorsa kirpilmis uzunluk).
+        public static int FindSni(byte[] packet, ParsedPacket p, out int nameLen)
+        {
+            nameLen = 0;
             try
             {
                 int baseOff = p.PayloadOffset;
@@ -142,8 +151,10 @@ namespace NewWRLDPI
                     {
                         // extBody: list_len(2) + name_type(1) + name_len(2) + name...
                         int namePos = extBody + 5;
-                        if (namePos < end) return namePos - baseOff; // yuk-ici ofset
-                        return -1;
+                        if (namePos >= end) return -1;
+                        nameLen = ReadU16(packet, extBody + 3);
+                        if (namePos + nameLen > end) nameLen = end - namePos;
+                        return namePos - baseOff; // yuk-ici ofset
                     }
                     o = extBody + extLen;
                 }
@@ -207,33 +218,120 @@ namespace NewWRLDPI
         }
 
         // Sahte (decoy) ClientHello uret: gercek paketin kopyasi, ama SNI alan adi
-        // zararsiz dolgu ile degistirilmis ve IP TTL (IPv6 hop limit) dusuk.
-        // Dusuk TTL yuzunden sunucuya ulasmaz; yalnizca yoldaki DPI gorur ve akisi
-        // yanlis SNI ile isaretler. Saglama toplamlari gecerli hesaplanir (DPI kabul etsin).
-        // SNI bulunamazsa null doner (desync uygulanmaz).
+        // ayni uzunlukta, engelli olmayan, gecerli gorunumlu bir adla degistirilmis.
+        // Yoldaki DPI bunu gorur ve akisi yanlis SNI ile isaretler; sunucu ise secilen
+        // yontem sayesinde paketi hic gormez ya da atar. SNI bulunamazsa null doner.
+        //
+        // 'method' TEK bir yontem olmalidir:
+        //   Ttl         -> dusuk TTL, yolda olur (ttl parametresi kullanilir)
+        //   BadSeq      -> SEQ 10000, ACK 66000 geriye cekilir; sunucu pencere disi atar
+        //   BadChecksum -> TCP saglama toplami bilerek 1 eksik; sunucu atar
+        //   Md5Sig      -> TCP MD5 imza secenegi eklenir; anahtar tanimli olmayan sunucu atar
+        //   NoAck       -> ACK bayragi silinir; kurulu baglantida sunucu atar
+        // Ttl disindakilerde TTL'e dokunulmaz (mesafeden bagimsiz).
         public static Tuple<byte[], int, byte[]> BuildFakeClientHello(
             byte[] packet, int len, byte[] addr, ParsedPacket p, int ttl)
         {
-            int sniRel = FindSniPosition(packet, p);
+            // Eski imza: yalnizca dusuk TTL yontemi.
+            return BuildFakeClientHello(packet, len, addr, p, ttl, FakeMethod.Ttl);
+        }
+
+        public static Tuple<byte[], int, byte[]> BuildFakeClientHello(
+            byte[] packet, int len, byte[] addr, ParsedPacket p, int ttl, FakeMethod method)
+        {
+            int nameLen;
+            int sniRel = FindSni(packet, p, out nameLen);
             if (sniRel <= 0) return null;
 
             int total = p.PayloadOffset + p.PayloadLength;
             if (total > len) total = len;
-            var fake = new byte[total];
-            Array.Copy(packet, 0, fake, 0, total);
 
-            int namePos = p.PayloadOffset + sniRel;       // alan adi baytlarinin baslangici
-            int nameLen = ReadU16(packet, namePos - 2);    // name_len (namePos'tan hemen once)
-            for (int i = 0; i < nameLen && namePos + i < total; i++)
-                fake[namePos + i] = (byte)'a';             // SNI -> "aaaa..." (engelli degil)
+            // MD5 secenegi TCP basligini 20 bayt buyutur.
+            int extra = 0;
+            if (method == FakeMethod.Md5Sig)
+            {
+                extra = Md5OptionLength;
+                if (p.TcpHeaderLen + extra > 60) return null;   // TCP basligi en fazla 60 bayt
+                if (total + extra > 1500) return null;          // MTU'yu asma
+            }
 
-            if (ttl < 1) ttl = 1; if (ttl > 64) ttl = 64;
-            if (!p.IPv6) fake[8] = (byte)ttl;              // IPv4 TTL
-            else fake[7] = (byte)ttl;                       // IPv6 Hop Limit
+            var fake = new byte[total + extra];
+            Array.Copy(packet, 0, fake, 0, p.PayloadOffset);
+            Array.Copy(packet, p.PayloadOffset, fake, p.PayloadOffset + extra, total - p.PayloadOffset);
+            total += extra;
+
+            int tcpOff = p.IpHeaderLen;
+            int namePos = p.PayloadOffset + extra + sniRel;   // alan adi baytlarinin baslangici
+            WriteFakeName(fake, namePos, Math.Min(nameLen, total - namePos));
+
+            if (method == FakeMethod.Ttl)
+            {
+                if (ttl < 1) ttl = 1;
+                if (ttl > 64) ttl = 64;
+                if (!p.IPv6) fake[8] = (byte)ttl;          // IPv4 TTL
+                else fake[7] = (byte)ttl;                   // IPv6 Hop Limit
+            }
+            else if (method == FakeMethod.BadSeq)
+            {
+                // GoodbyeDPI --wrong-seq degerleri: SEQ -10000, ACK -66000.
+                WriteU32(fake, tcpOff + 4, unchecked(ReadU32(fake, tcpOff + 4) - 10000u));
+                WriteU32(fake, tcpOff + 8, unchecked(ReadU32(fake, tcpOff + 8) - 66000u));
+            }
+            else if (method == FakeMethod.NoAck)
+            {
+                fake[tcpOff + 13] = (byte)(fake[tcpOff + 13] & ~0x10);   // ACK bayragini sil
+            }
+            else if (method == FakeMethod.Md5Sig)
+            {
+                // Secenek: NOP, NOP, tur=19 (MD5 imza), uzunluk=18, 16 bayt ozet.
+                int o = p.PayloadOffset;
+                fake[o] = 1; fake[o + 1] = 1; fake[o + 2] = 19; fake[o + 3] = 18;
+                for (int i = 0; i < 16; i++) fake[o + 4 + i] = (byte)(0x5A + i * 7);
+
+                // TCP veri ofseti (4 bit, 32-bit kelime) ve IP uzunlugu.
+                int words = (p.TcpHeaderLen + extra) / 4;
+                fake[tcpOff + 12] = (byte)((words << 4) | (fake[tcpOff + 12] & 0x0F));
+                if (!p.IPv6) WriteU16(fake, 2, (ushort)total);
+                else WriteU16(fake, 4, (ushort)(total - 40));
+            }
 
             var faddr = (byte[])addr.Clone();
             NativeMethods.WinDivertHelperCalcChecksums(fake, (uint)total, faddr, 0);
+
+            if (method == FakeMethod.BadChecksum)
+            {
+                // Once dogru hesapla, sonra bilerek boz (GoodbyeDPI --wrong-chksum).
+                WriteU16(fake, tcpOff + 16, unchecked((ushort)(ReadU16(fake, tcpOff + 16) - 1)));
+            }
+
             return Tuple.Create(fake, total, faddr);
+        }
+
+        // NOP + NOP + MD5 imza secenegi (2 + 18 bayt).
+        private const int Md5OptionLength = 20;
+
+        // Alan adini, ayni uzunlukta ve gecerli gorunumlu bir adla degistir
+        // (orn. 11 bayt -> "www.nma.com"). Bazi DPI'lar noktasiz/bozuk bir SNI'yi
+        // "taninmadi" sayip incelemeye devam eder; gercek bir ada benzeyen SNI ise
+        // akisi "izinli" olarak isaretletir.
+        private static void WriteFakeName(byte[] buf, int pos, int n)
+        {
+            if (n <= 0) return;
+            const string letters = "dixonmapleriverstone";
+            for (int i = 0; i < n; i++)
+                buf[pos + i] = (byte)letters[i % letters.Length];
+            if (n >= 5)
+            {
+                buf[pos + n - 4] = (byte)'.';
+                buf[pos + n - 3] = (byte)'c';
+                buf[pos + n - 2] = (byte)'o';
+                buf[pos + n - 1] = (byte)'m';
+            }
+            if (n >= 9)
+            {
+                buf[pos] = (byte)'w'; buf[pos + 1] = (byte)'w'; buf[pos + 2] = (byte)'w';
+                buf[pos + 3] = (byte)'.';
+            }
         }
     }
 }

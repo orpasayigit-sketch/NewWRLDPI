@@ -41,6 +41,16 @@ KURULUM/CALISTIRMA
   NOT: "DNS'i sifrele (DoH)" secenegi acik olmali - Turkiye'de engelin buyuk
        kismi DNS kacirmasidir ve bu secenek onu asar.
 
+TARAYICIDA ACILIYOR AMA UYGULAMA (Discord/Roblox) ACILMIYORSA
+  (ya da "Baglantiyi test et" BASARISIZ diyorsa)
+  1) Servis kuruluysa once "Servisi kaldir" (ayni anda tek motor calisabilir).
+  2) "Otomatik bul"a basin ve bekleyin (1-3 dk). Program 20 yontemi sirayla dener;
+     gunlukte her biri icin GECTI / KALDI yazar.
+  3) "CALISAN YONTEM BULUNDU" yazarsa ayarlar kendiliginden yapilmistir:
+     "Servis olarak kur" deyin.
+  4) Hicbiri gecmezse bu klasorde olusan tarama-sonucu.txt dosyasini gelistiriciye
+     iletin (https://github.com/orpasayigit-sketch/NewWRLDPI/issues).
+
 DNS'I AYRICA DUZELTMEK ISTERSENIZ (opsiyonel)
   dns-doh.ps1 dosyasina sag tik -> "PowerShell ile calistir".
   Geri almak:  powershell -ExecutionPolicy Bypass -File dns-doh.ps1 -Reset

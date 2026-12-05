@@ -1,5 +1,6 @@
 // NewWRLDPI - Grafik arayuz (WinForms)
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -17,9 +18,55 @@ namespace NewWRLDPI
         private CheckBox _blockQuic;
         private CheckBox _fakeDesync;
         private TextBox _fakeTtl;
+        private ComboBox _fakeMethod;
+        private ComboBox _splitMode;
+        private CheckBox _reverseFrag;
         private CheckBox _setDns;
         private ComboBox _dns;
-        private Button _btnStart, _btnStop, _btnServiceInstall, _btnServiceRemove, _btnBackground, _btnDnsReset;
+        private Button _btnStart, _btnStop, _btnServiceInstall, _btnServiceRemove, _btnBackground, _btnDnsReset, _btnTest, _btnScan;
+
+        // Otomatik tarama durumu.
+        private bool _scanning;
+        private volatile bool _scanCancel;
+
+        // "Sahte paket yöntemi" listesindeki secenekler (ad <-> deger ayni sirada).
+        // Listede olmayan bir bilesim (config.ini / tarama sonucu) "Özel: ..." olarak eklenir.
+        private readonly List<string> _methodNames = new List<string>
+        {
+            "Düşük TTL",
+            "Hatalı SEQ + sağlama (TTL'siz)",
+            "Yalnız hatalı SEQ",
+            "Yalnız hatalı sağlama",
+            "MD5 imzalı",
+            "ACK'siz",
+            "TTL + SEQ + sağlama"
+        };
+        private readonly List<FakeMethod> _methodValues = new List<FakeMethod>
+        {
+            FakeMethod.Ttl,
+            FakeMethod.BadSeq | FakeMethod.BadChecksum,
+            FakeMethod.BadSeq,
+            FakeMethod.BadChecksum,
+            FakeMethod.Md5Sig,
+            FakeMethod.NoAck,
+            FakeMethod.Ttl | FakeMethod.BadSeq | FakeMethod.BadChecksum
+        };
+
+        // "Bölme yeri" listesi (ad <-> deger ayni sirada).
+        private static readonly string[] SplitModeNames =
+        {
+            "Önce SNI, yoksa sabit pozisyon",
+            "Yalnız SNI üzerinden",
+            "Yalnız sabit pozisyon",
+            "1. bayt + SNI ortası"
+        };
+        private static readonly SplitMode[] SplitModeValues =
+        {
+            SplitMode.Both,
+            SplitMode.SniBased,
+            SplitMode.FixedPositions,
+            SplitMode.SniMid
+        };
         private Label _status;
         private TextBox _log;
 
@@ -33,8 +80,8 @@ namespace NewWRLDPI
         private void BuildUi()
         {
             Text = "NewWRLDPI — DPI Engel Asma Araci";
-            Size = new Size(640, 640);
-            MinimumSize = new Size(560, 560);
+            Size = new Size(640, 752);
+            MinimumSize = new Size(560, 672);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Segoe UI", 9f);
             BackColor = Color.FromArgb(30, 32, 38);
@@ -54,6 +101,19 @@ namespace NewWRLDPI
             Controls.Add(_split);
             AddHint("(virgülle, örn: 1,3)", ctlX + 210, y + 3);
             y += 34;
+
+            AddLabel("Bölme yeri:", x, y + 3);
+            _splitMode = new ComboBox { Left = ctlX, Top = y, Width = 220, DropDownStyle = ComboBoxStyle.DropDownList };
+            _splitMode.Items.AddRange(SplitModeNames);
+            _splitMode.SelectedIndex = 0;
+            Controls.Add(_splitMode);
+            _reverseFrag = new CheckBox
+            {
+                Left = ctlX + 235, Top = y, Width = 200,
+                Text = "Parçaları ters sırada gönder", ForeColor = Color.Gainsboro
+            };
+            Controls.Add(_reverseFrag);
+            y += 32;
 
             _onlyHandshake = new CheckBox
             {
@@ -83,6 +143,13 @@ namespace NewWRLDPI
             AddLabel("TTL:", ctlX + 300, y + 2);
             _fakeTtl = new TextBox { Left = ctlX + 340, Top = y, Width = 50, Text = "5" };
             Controls.Add(_fakeTtl);
+            y += 32;
+
+            AddLabel("Sahte paket yöntemi:", x, y + 3);
+            _fakeMethod = new ComboBox { Left = ctlX, Top = y, Width = 300, DropDownStyle = ComboBoxStyle.DropDownList };
+            _fakeMethod.Items.AddRange(_methodNames.ToArray());
+            _fakeMethod.SelectedIndex = 0;
+            Controls.Add(_fakeMethod);
             y += 32;
 
             _setDns = new CheckBox
@@ -132,6 +199,18 @@ namespace NewWRLDPI
             Controls.Add(_btnDnsReset);
             y += 44;
 
+            _btnTest = MakeButton("Bağlantıyı test et", ctlX, y, Color.FromArgb(50, 110, 120));
+            _btnTest.Width = 145;
+            _btnTest.Click += (s, e) => RunConnTest();
+            Controls.Add(_btnTest);
+
+            _btnScan = MakeButton("Otomatik bul", ctlX + 150, y, Color.FromArgb(130, 90, 160));
+            _btnScan.Width = 145;
+            _btnScan.Click += (s, e) => RunScan();
+            Controls.Add(_btnScan);
+            AddHint("Çalışan yöntemi arar", ctlX + 305, y + 9);
+            y += 44;
+
             _status = new Label
             {
                 Left = x, Top = y, Width = 600, Height = 20,
@@ -150,7 +229,7 @@ namespace NewWRLDPI
             };
             Controls.Add(_log);
 
-            FormClosing += (s, e) => { SaveUiToConfig(); StopEngine(); };
+            FormClosing += (s, e) => { _scanCancel = true; SaveUiToConfig(); StopEngine(); };
             AppendLog("NewWRLDPI hazır. Sağlayıcınızı seçip 'Başlat'a basın.");
             AppendLog("Not: Program Yönetici hakları ile çalışmalıdır.");
         }
@@ -183,6 +262,11 @@ namespace NewWRLDPI
             _blockQuic.Checked = _cfg.BlockQuic;
             _fakeDesync.Checked = _cfg.FakeDesync;
             _fakeTtl.Text = _cfg.FakeTtl.ToString();
+            // Yontem/ters sira config.ini'de yoksa profil varsayilani kalir
+            // (yukarida profil secilince ApplyProfileDefaults ayarladi).
+            if (_cfg.FakeMethods.HasValue) SelectMethod(_cfg.FakeMethods.Value);
+            if (_cfg.ReverseFrag.HasValue) _reverseFrag.Checked = _cfg.ReverseFrag.Value;
+            if (_cfg.Mode.HasValue) SelectSplitMode(_cfg.Mode.Value);
             _setDns.Checked = _cfg.SetDnsOnStart;
             int di = Array.IndexOf(DnsHelper.Resolvers, _cfg.DnsPrimary);
             if (di >= 0) _dns.SelectedIndex = di;
@@ -192,6 +276,29 @@ namespace NewWRLDPI
         {
             var o = EngineOptions.ForProfile(_profile.Text);
             _split.Text = string.Join(",", o.FixedSplitPositions);
+            SelectMethod(o.FakeMethods);
+            SelectSplitMode(o.Mode);
+            _reverseFrag.Checked = o.ReverseFrag;
+        }
+
+        private void SelectMethod(FakeMethod m)
+        {
+            int i = _methodValues.IndexOf(m);
+            if (i < 0)
+            {
+                // Listede olmayan bilesim: "Özel" olarak ekle ki kaydedince bozulmasin.
+                _methodValues.Add(m);
+                _methodNames.Add("Özel: " + EngineOptions.FakeMethodsToString(m));
+                _fakeMethod.Items.Add(_methodNames[_methodNames.Count - 1]);
+                i = _methodValues.Count - 1;
+            }
+            _fakeMethod.SelectedIndex = i;
+        }
+
+        private void SelectSplitMode(SplitMode m)
+        {
+            int i = Array.IndexOf(SplitModeValues, m);
+            _splitMode.SelectedIndex = i >= 0 ? i : 0;
         }
 
         private void SaveUiToConfig()
@@ -203,6 +310,9 @@ namespace NewWRLDPI
             _cfg.FakeDesync = _fakeDesync.Checked;
             int ttlv;
             if (int.TryParse(_fakeTtl.Text.Trim(), out ttlv) && ttlv > 0 && ttlv <= 64) _cfg.FakeTtl = ttlv;
+            if (_fakeMethod.SelectedIndex >= 0) _cfg.FakeMethods = _methodValues[_fakeMethod.SelectedIndex];
+            if (_splitMode.SelectedIndex >= 0) _cfg.Mode = SplitModeValues[_splitMode.SelectedIndex];
+            _cfg.ReverseFrag = _reverseFrag.Checked;
             _cfg.SetDnsOnStart = _setDns.Checked;
             _cfg.DnsPrimary = _dns.Text;
             _cfg.Save();
@@ -238,6 +348,8 @@ namespace NewWRLDPI
                     catch (Exception ex) { AppendLog("DNS ayarlanamadı: " + ex.Message); }
                 }
 
+                WarnConflictingTools();
+
                 var opt = _cfg.ToEngineOptions();
                 _engine = new DpiEngine(opt);
                 _engine.Log += AppendLog;
@@ -246,7 +358,7 @@ namespace NewWRLDPI
 
                 _btnStart.Enabled = false;
                 _btnStop.Enabled = true;
-                _profile.Enabled = _split.Enabled = false;
+                SetStrategyControls(false);
                 UpdateStatus("çalışıyor");
             }
             catch (Exception ex)
@@ -272,9 +384,16 @@ namespace NewWRLDPI
             {
                 _btnStart.Enabled = true;
                 _btnStop.Enabled = false;
-                _profile.Enabled = _split.Enabled = true;
+                SetStrategyControls(true);
             }
             UpdateStatus("durduruldu");
+        }
+
+        // Motor calisirken (ya da tarama surerken) etkisiz kalacak ayarlari kilitle.
+        private void SetStrategyControls(bool enabled)
+        {
+            _profile.Enabled = _split.Enabled = _splitMode.Enabled = enabled;
+            _fakeMethod.Enabled = _reverseFrag.Enabled = _fakeDesync.Enabled = _fakeTtl.Enabled = enabled;
         }
 
         private void ReleaseLock()
@@ -282,6 +401,209 @@ namespace NewWRLDPI
             InstanceLock l = _lock;
             _lock = null;
             if (l != null) l.Dispose();
+        }
+
+        // Discord/Roblox adreslerine TLS el sikismasi dener; sonucu log'a yazar.
+        // Ag islemleri arayuzu dondurmasin diye is parcaciginda calisir.
+        private void RunConnTest()
+        {
+            _btnTest.Enabled = false;
+
+            // Test hangi motorun arkasindan geciyor? Bu penceredeki motor degilse,
+            // tek ornek kilidini yoklayarak servis/arka plan surecini anla.
+            string where;
+            if (_engine != null && _engine.IsRunning)
+            {
+                where = "bu penceredeki motor çalışıyor";
+            }
+            else
+            {
+                InstanceLock probe = InstanceLock.TryAcquire();
+                if (probe == null)
+                {
+                    where = "motor servis / arka planda çalışıyor; sonuç ONUN kayıtlı ayarını gösterir, bu penceredeki seçimi değil";
+                }
+                else
+                {
+                    probe.Dispose();
+                    where = "DİKKAT: motor çalışmıyor; sonuç korumasız hattı gösterir";
+                }
+            }
+            AppendLog("Bağlantı testi başladı (" + where + ")...");
+
+            System.Threading.ThreadPool.QueueUserWorkItem(state =>
+            {
+                try
+                {
+                    int ok = 0;
+                    foreach (string host in ConnTest.Hosts)
+                    {
+                        string detail;
+                        bool good;
+                        try { good = ConnTest.TestHost(host, 6000, out detail); }
+                        catch (Exception ex) { good = false; detail = ex.Message; }
+                        if (good) ok++;
+                        AppendLog((good ? "  BAŞARILI   " : "  BAŞARISIZ  ") + host + "  " + detail);
+                    }
+                    int total = ConnTest.Hosts.Length;
+                    AppendLog("Test bitti: " + ok + "/" + total + " başarılı." + (ok < total
+                        ? " Çalışan yöntemi bulmak için 'Otomatik bul'a basın."
+                        : ""));
+                    BeginInvoke(new Action(() => { _btnTest.Enabled = true; }));
+                }
+                catch { /* pencere test surerken kapandi */ }
+            });
+        }
+
+        // Aday stratejileri sirayla dener (StrategyScan) ve ilk calisani arayuze uygular.
+        // Tarama surerken dugme "Taramayı durdur" olur.
+        private void RunScan()
+        {
+            if (_scanning)
+            {
+                _scanCancel = true;
+                AppendLog("Tarama durduruluyor (sıradaki deneme bitince)...");
+                return;
+            }
+
+            if (_engine != null)
+            {
+                AppendLog("Penceredeki motor durduruluyor (tarama kendi motorunu kullanır).");
+                StopEngine();
+            }
+
+            // Tarama motoru art arda acip kapatir; baska bir motor calisiyorsa
+            // sonuclar karisir. Kilit tarama boyunca tutulur.
+            _lock = InstanceLock.TryAcquire();
+            if (_lock == null)
+            {
+                AppendLog("Tarama başlatılamadı: motor servis / arka planda çalışıyor. "
+                    + "Önce 'Servisi kaldır'a basın (ya da arka plan sürecini Görev Yöneticisi'nden kapatın), sonra yeniden deneyin.");
+                MessageBox.Show("Tarama için motorun başka yerde çalışmıyor olması gerekir.\n\n"
+                    + "Önce 'Servisi kaldır'a basın (ya da arka plan sürecini kapatın), sonra 'Otomatik bul'a yeniden basın.",
+                    "Otomatik bul", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            SaveUiToConfig();
+            if (_setDns.Checked)
+            {
+                try { AppendLog(DnsHelper.SetDns(_dns.Text, "")); }
+                catch (Exception ex) { AppendLog("DNS ayarlanamadı: " + ex.Message); }
+            }
+
+            _scanning = true;
+            _scanCancel = false;
+            SetScanUi(true);
+            AppendLog("Otomatik tarama başladı: " + StrategyScan.Candidates().Count
+                + " yöntem sırayla denenecek (1-3 dk). Bu sırada Discord/Roblox'u kullanmayın.");
+            WarnConflictingTools();
+
+            System.Threading.ThreadPool.QueueUserWorkItem(state =>
+            {
+                List<ScanResult> results = null;
+                string error = null;
+                try
+                {
+                    string runError;
+                    results = StrategyScan.Run(AppendLog, () => _scanCancel, out runError);
+                    error = runError;
+                }
+                catch (Exception ex) { error = ex.Message; }
+                try { BeginInvoke(new Action(() => FinishScan(results, error))); }
+                catch { /* pencere tarama surerken kapandi */ }
+            });
+        }
+
+        // GoodbyeDPI / zapret gibi baska bir DPI araci ayni anda calisiyorsa hem
+        // WinDivert'te cakisir hem de test sonuclarini bozar; kullaniciyi uyar.
+        private void WarnConflictingTools()
+        {
+            string tools = StrategyScan.ConflictingTools();
+            if (tools.Length > 0)
+                AppendLog("UYARI: Başka bir DPI aracı çalışıyor (" + tools + "). Sonuçları bozar ve WinDivert'te "
+                    + "çakışabilir; önce onu kapatın / servisini kaldırın.");
+        }
+
+        private void SetScanUi(bool scanning)
+        {
+            _btnScan.Text = scanning ? "Taramayı durdur" : "Otomatik bul";
+            _btnStart.Enabled = !scanning;
+            _btnTest.Enabled = !scanning;
+            _btnBackground.Enabled = !scanning;
+            _btnServiceInstall.Enabled = !scanning;
+            _btnServiceRemove.Enabled = !scanning;
+            SetStrategyControls(!scanning);
+            UpdateStatus(scanning ? "otomatik tarama sürüyor" : "hazır");
+        }
+
+        private void FinishScan(List<ScanResult> results, string error)
+        {
+            ReleaseLock();
+            _scanning = false;
+            SetScanUi(false);
+
+            if (results == null) results = new List<ScanResult>();
+            SaveScanReport(results, error);
+
+            if (error != null)
+            {
+                AppendLog("Tarama HATASI (motor açılamadı, yöntemler denenemedi): " + error);
+                return;
+            }
+            if (results.Count == 0)
+            {
+                AppendLog("Tarama iptal edildi.");
+                return;
+            }
+
+            ScanResult first = results[0];
+            if (!first.Candidate.EngineOn && first.AllOk)
+            {
+                AppendLog("SONUÇ: Motor KAPALIYKEN de bağlanıyor — bu hatta şu an SNI engeli görünmüyor, "
+                    + "DNS/DoH yeterli. Uygulama yine açılmıyorsa tamamen kapatıp (tepsiden) yeniden açın.");
+                return;
+            }
+
+            ScanCandidate best = StrategyScan.Best(results);
+            if (best == null)
+            {
+                AppendLog("SONUÇ: Denenen " + results.Count + " yöntemden hiçbiri iki adresi birden geçemedi"
+                    + (_scanCancel ? " (tarama yarıda durduruldu)" : "")
+                    + ". Yukarıdaki tabloyu (ya da exe yanındaki tarama-sonucu.txt dosyasını) geliştiriciye iletin.");
+                return;
+            }
+
+            // Calisan yontemi arayuze ve config.ini'ye uygula.
+            SelectSplitMode(best.Mode);
+            _split.Text = string.Join(",", best.Fixed);
+            _reverseFrag.Checked = best.Reverse;
+            _fakeDesync.Checked = best.Methods != FakeMethod.None;
+            if (best.Methods != FakeMethod.None) SelectMethod(best.Methods);
+            _fakeTtl.Text = best.Ttl.ToString();
+            SaveUiToConfig();
+
+            AppendLog("SONUÇ: ÇALIŞAN YÖNTEM BULUNDU ve ayarlara uygulandı → " + best.Name);
+            AppendLog("Şimdi 'Servis olarak kur' (kalıcı) ya da 'Başlat' (yalnız pencere açıkken) deyin.");
+        }
+
+        // Tarama tablosunu exe yanina yazar (paylasmak icin). Yazilamazsa sessizce gecer.
+        private void SaveScanReport(List<ScanResult> results, string error)
+        {
+            try
+            {
+                var lines = new List<string>();
+                lines.Add("NewWRLDPI otomatik tarama - " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+                lines.Add("Secili profil: " + _profile.Text);
+                string tools = StrategyScan.ConflictingTools();
+                if (tools.Length > 0) lines.Add("Calisan diger DPI araclari: " + tools);
+                foreach (ScanResult r in results) lines.Add(r.Line);
+                if (error != null) lines.Add("HATA: " + error);
+                string path = System.IO.Path.Combine(AppConfig.AppContextDir(), "tarama-sonucu.txt");
+                System.IO.File.WriteAllLines(path, lines.ToArray());
+                AppendLog("Tarama raporu kaydedildi: " + path);
+            }
+            catch { }
         }
 
         private void RunInBackground()
