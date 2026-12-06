@@ -123,11 +123,21 @@ namespace NewWRLDPI
         // sayisini verir (ad paket sonunda kesiliyorsa kirpilmis uzunluk).
         public static int FindSni(byte[] packet, ParsedPacket p, out int nameLen)
         {
+            return FindSniIn(packet, p.PayloadOffset, p.PayloadLength, out nameLen);
+        }
+
+        // Bir tampondaki TLS kaydi (buf[baseOff..baseOff+length)) icinde SNI alan
+        // adinin baseOff'a gore ofsetini bul; yoksa -1. Cok segmentli ClientHello'da
+        // (M2) birlestirilmis yuk uzerinde de kullanilir. nameLen tampon sonunda
+        // kirpilir.
+        public static int FindSniIn(byte[] packet, int baseOff, int length, out int nameLen)
+        {
             nameLen = 0;
             try
             {
-                int baseOff = p.PayloadOffset;
-                int end = baseOff + p.PayloadLength;
+                if (packet == null || baseOff < 0 || length <= 0) return -1;
+                int end = baseOff + length;
+                if (end > packet.Length) end = packet.Length;
                 int o = baseOff + 5;            // TLS kayit basligini atla
                 if (o + 4 > end) return -1;
                 o += 4;                          // handshake tipi(1)+uzunluk(3)
@@ -160,7 +170,17 @@ namespace NewWRLDPI
                 }
             }
             catch { }
+            nameLen = 0;
             return -1;
+        }
+
+        // Paketteki TLS kaydinin (5 bayt baslik dahil) toplam uzunlugu; ClientHello
+        // gibi gorunmuyorsa 0. Bu deger yuk uzunlugundan buyukse ClientHello sonraki
+        // TCP segment(ler)ine tasiyor demektir.
+        public static int TlsRecordLength(byte[] packet, ParsedPacket p)
+        {
+            if (!p.IsValid || !LooksLikeClientHello(packet, p)) return 0;
+            return 5 + ReadU16(packet, p.PayloadOffset + 3);
         }
 
         // Paketi, verilen yuk-ici pozisyonlarda birden fazla gecerli TCP
@@ -242,6 +262,20 @@ namespace NewWRLDPI
             int nameLen;
             int sniRel = FindSni(packet, p, out nameLen);
             if (sniRel <= 0) return null;
+            return BuildFakeSegment(packet, len, addr, p, ttl, method, sniRel, nameLen);
+        }
+
+        // BuildFakeClientHello'nun cekirdegi: alan adinin bu segmentteki yeri
+        // (sniRel, yuk-ici) ve uzunlugu disaridan verilir. Cok segmentli
+        // ClientHello'nun devam segmenti icin de kullanilir (M2); orada ad
+        // segmentin en basinda (sniRel = 0) olabilir. Gecersiz konumda null.
+        public static Tuple<byte[], int, byte[]> BuildFakeSegment(
+            byte[] packet, int len, byte[] addr, ParsedPacket p, int ttl, FakeMethod method,
+            int sniRel, int nameLen)
+        {
+            if (!p.IsValid || sniRel < 0 || nameLen <= 0) return null;
+            if (sniRel >= p.PayloadLength) return null;
+            if (sniRel + nameLen > p.PayloadLength) nameLen = p.PayloadLength - sniRel;
 
             int total = p.PayloadOffset + p.PayloadLength;
             if (total > len) total = len;

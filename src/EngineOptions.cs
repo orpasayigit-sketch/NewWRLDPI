@@ -75,6 +75,13 @@ namespace NewWRLDPI
         // oldugu gibi gecirilir. Yeni: varsayilan KAPALI (config.ini: ipv6=1).
         public bool HandleIPv6 = false;
 
+        // Cok segmentli ClientHello (M2): SNI ilk TCP segmentinde degilse (orn.
+        // Chrome'un ML-KEM'li ~1,7 KB ClientHello'su) akisi kisa sure izleyip devam
+        // segmentini SNI uzerinden boler ve ona da sahte paket gonderir. Kapaliyken
+        // devam segmenti oldugu gibi gider (eski davranis). Yeni: varsayilan KAPALI
+        // (config.ini: multi_segment=1).
+        public bool MultiSegment = false;
+
         // WinDivert isleyici onceligi (daha yuksek = daha once). 0 = varsayilan.
         public short Priority = 0;
 
@@ -213,7 +220,8 @@ namespace NewWRLDPI
                 + " [" + string.Join(",", FixedSplitPositions) + "]"
                 + (ReverseFrag ? " ters" : "")
                 + "  sahte=" + fm
-                + (HandleIPv6 ? "  ipv6" : "");
+                + (HandleIPv6 ? "  ipv6" : "")
+                + (MultiSegment ? "  coklu-segment" : "");
         }
     }
 }

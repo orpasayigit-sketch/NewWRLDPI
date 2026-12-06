@@ -24,6 +24,9 @@ namespace NewWRLDPI
         private volatile bool _running;
         private long _quicDropped;
         private long _faked;
+        private long _multiSeg;
+        // Cok segmentli ClientHello takibi (M2); yalnizca Loop is parcacigindan kullanilir.
+        private readonly HelloTracker _hello = new HelloTracker();
 
         // Log ve istatistik olaylari (UI icin). Thread-dan cagrilir.
         public event Action<string> Log;
@@ -132,7 +135,7 @@ namespace NewWRLDPI
                 }
             }
             catch { }
-            Emit("Motor durdu. Islenen: " + _processed + ", bolunen: " + _modified + ", sahte: " + _faked + ", QUIC dusurulen: " + _quicDropped);
+            Emit("Motor durdu. Islenen: " + _processed + ", bolunen: " + _modified + ", sahte: " + _faked + ", coklu segment: " + _multiSeg + ", QUIC dusurulen: " + _quicDropped);
         }
 
         private void Loop()
@@ -221,6 +224,28 @@ namespace NewWRLDPI
             bool isTls443 = parsed.DstPort == 443 && PacketUtils.LooksLikeClientHello(packet, parsed);
             bool isHttp80 = parsed.DstPort == 80; // HTTP istegi ilk yukte Host satiri tasir
 
+            // Cok segmentli ClientHello (M2): SNI'si ilk segmentte olmayan akisi isaretle;
+            // devam segmentini SNI uzerinden isle. Kapaliysa tablo bosaltilir.
+            var opt = _opt;
+            if (!opt.MultiSegment)
+            {
+                if (_hello.Count > 0) _hello.Clear();
+            }
+            else if (parsed.DstPort == 443)
+            {
+                int now = Environment.TickCount;
+                if (isTls443)
+                {
+                    _hello.Remember(packet, parsed, now);
+                }
+                else
+                {
+                    int contSni, contNameLen;
+                    if (_hello.TryContinue(packet, parsed, now, out contSni, out contNameLen))
+                        return SendContinuation(packet, len, addr, parsed, contSni, contNameLen, opt);
+                }
+            }
+
             // Yalnizca el sikisma / istek paketlerini isle (opsiyonel).
             if (_opt.OnlyHandshake && !isTls443 && !isHttp80)
                 return false;
@@ -294,6 +319,63 @@ namespace NewWRLDPI
                     return false;
             }
 
+            return true;
+        }
+
+        // Cok segmentli ClientHello'nun SNI'yi tasiyan devam segmenti (M2): once
+        // secili yontemlerle sahte devam segment(ler)i, sonra SNI uzerinden bolunmus
+        // gercek segment. Hicbir sey uygulanamazsa false (paket degismeden gider).
+        // Gercek segment gonderilemezse de false: cagiran orijinali yeniden yollar.
+        private bool SendContinuation(byte[] packet, int len, byte[] addr, ParsedPacket parsed,
+            int sniPos, int nameLen, EngineOptions opt)
+        {
+            var positions = new System.Collections.Generic.List<int>();
+            if (opt.Mode == SplitMode.SniBased || opt.Mode == SplitMode.Both)
+            {
+                positions.Add(sniPos);       // 0 ise Split tarafindan atlanir
+                positions.Add(sniPos + 3);
+            }
+            else if (opt.Mode == SplitMode.SniMid && nameLen >= 2)
+            {
+                positions.Add(sniPos + nameLen / 2);
+            }
+
+            var segs = PacketUtils.Split(packet, len, addr, parsed, positions);
+            bool doFake = opt.FakeDesync && opt.FakeMethods != FakeMethod.None;
+            if (!doFake && (segs == null || segs.Count < 2))
+                return false;
+
+            if (doFake)
+            {
+                FakeMethod[] order = { FakeMethod.Ttl, FakeMethod.BadChecksum, FakeMethod.BadSeq, FakeMethod.Md5Sig, FakeMethod.NoAck };
+                foreach (var m in order)
+                {
+                    if ((opt.FakeMethods & m) == 0) continue;
+                    var fake = PacketUtils.BuildFakeSegment(packet, len, addr, parsed, opt.FakeTtl, m, sniPos, nameLen);
+                    if (fake == null) continue;
+                    uint fs;
+                    NativeMethods.WinDivertSend(_handle, fake.Item1, (uint)fake.Item2, out fs, fake.Item3);
+                    _faked++;
+                }
+            }
+
+            uint sent;
+            if (segs != null && segs.Count >= 2)
+            {
+                if (opt.ReverseFrag) segs.Reverse();
+                foreach (var sg in segs)
+                {
+                    if (!NativeMethods.WinDivertSend(_handle, sg.Item1, (uint)sg.Item2, out sent, sg.Item3))
+                        return false;
+                }
+                _modified++;
+            }
+            else
+            {
+                if (!NativeMethods.WinDivertSend(_handle, packet, (uint)len, out sent, addr))
+                    return false;
+            }
+            _multiSeg++;
             return true;
         }
 

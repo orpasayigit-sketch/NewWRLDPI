@@ -31,11 +31,25 @@ namespace NewWRLDPI.Tests
         // greaseFirst: server_name'den once bos bir GREASE uzantisi ekler.
         public static byte[] ClientHello(string sni, int sessionIdLen, bool greaseFirst)
         {
+            return ClientHello(sni, sessionIdLen, greaseFirst, 0);
+        }
+
+        // padBeforeSni > 0: server_name'den once bu uzunlukta bir key_share benzeri
+        // uzanti ekler (Chrome'un ML-KEM'li ~1,2 KB anahtar paylasimi gibi). Boylece
+        // ClientHello tek TCP segmentine sigmaz ve SNI sonraki segmente duser (M2).
+        public static byte[] ClientHello(string sni, int sessionIdLen, bool greaseFirst, int padBeforeSni)
+        {
             var ext = new List<byte>();
             if (greaseFirst)
             {
                 AddU16(ext, 0x0A0A);
                 AddU16(ext, 0);
+            }
+            if (padBeforeSni > 0)
+            {
+                AddU16(ext, 0x0033);              // key_share
+                AddU16(ext, padBeforeSni);
+                for (int i = 0; i < padBeforeSni; i++) ext.Add((byte)(0x30 + (i % 61)));
             }
             if (sni != null)
             {

@@ -148,6 +148,7 @@ servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI`
 | `fake_ttl` | `ttl` yöntemi için TTL (varsayılan `5`). |
 | `reverse_frag` | `1` = parçaları ters sırada gönder. Yoksa profil varsayılanı. |
 | `ipv6` | `1` = IPv6 TCP bağlantılarını da işle (deneysel, varsayılan `0`). Kapalıyken IPv6 üzerinden giden bağlantılara hiçbir teknik uygulanmaz; hattınızda IPv6 varsa ve bazı siteler hâlâ açılmıyorsa deneyin. Uzantı başlığı taşıyan IPv6 paketleri değiştirilmeden geçer. |
+| `multi_segment` | `1` = çok segmentli ClientHello takibi (deneysel, varsayılan `0`). Chrome/Edge'in büyük (ML-KEM'li, ~1,7 KB) ClientHello'su tek TCP segmentine sığmaz ve sunucu adı (SNI) ikinci segmentte kalabilir; kapalıyken bu durumda yalnızca sabit pozisyonda bölme yapılır, sahte paket gönderilmez. Açıkken akış kısa süre izlenir, SNI'yi taşıyan devam segmenti de SNI üzerinden bölünür ve ona da sahte paket gönderilir. Otomatik tarama bu ayarı kullanmaz. |
 
 ---
 

@@ -5,10 +5,77 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M2 | Çözüldü (varsayılan kapalı, `multi_segment=1`) | 2026-12-06 | M2: cok segmentli ClientHello takibi |
 | M1 | Çözüldü (varsayılan kapalı, `ipv6=1`) | 2026-12-05 | M1: IPv6 TCP islemeyi ayarla ac |
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-06 — M2: Çok segmentli ClientHello (varsayılan kapalı)
+
+Önceki derleme (`9ffd57c`, GitHub Actions `build`) başarılıydı; `HAFTALIK-ANALIZ.md` henüz yok.
+`origin/main` zaten birleşikti.
+
+**Ne değişti**
+- Yeni `src/HelloTracker.cs`: SNI'si ilk segmentte bulunamayan ve TLS kaydı segmentten uzun
+  olan ClientHello'nun yükünü akış anahtarıyla (kaynak/hedef adres + port) saklar
+  (`Remember`). Aynı akışın beklenen sıra numaralı devam segmenti gelince yükleri birleştirip
+  SNI'nin **bu segmentteki** konumunu ve ad uzunluğunu verir (`TryContinue`). SNI üçüncü
+  segmentteyse birikeni saklamaya devam eder. Sınırlar: en fazla 128 akış (dolunca tablo
+  boşalır), 3 sn ömür, en fazla 16 KB + 5 bayt. Yeniden gönderilen / sıra dışı segmentlere
+  dokunmaz. Yalnızca motor iş parçacığından kullanılır.
+- `src/PacketUtils.cs`: `FindSni` gövdesi tampon tabanlı `FindSniIn(buf, off, len, out nameLen)`
+  olarak ayrıldı (davranış aynı; ek olarak `end` dizi boyuna kırpılıyor). Yeni
+  `TlsRecordLength`. `BuildFakeClientHello` çekirdeği `BuildFakeSegment(..., sniRel, nameLen)`
+  olarak ayrıldı; devam segmentinde ad segment başında (konum 0) olabilir. Eski imzalar korundu.
+- `src/DpiEngine.cs` `TrySplitAndSend`: ayar açıksa port 443'te ClientHello'nun ilk segmenti
+  `Remember`'a verilir (ilk segment eskisi gibi işlenir); ClientHello olmayan 443 segmenti
+  `TryContinue` ile eşleşirse yeni `SendContinuation` çalışır: seçili sahte yöntem(ler)le sahte
+  devam segmenti(leri), ardından SNI'de (`sni`, `sni+3`; `snimid`'de adın ortası) bölünmüş gerçek
+  segment (ters sıra ayarına uyar). Hiçbir şey uygulanamazsa paket değişmeden gider; gönderim
+  hatasında orijinal yeniden yollanır (mevcut davranış). Ayar kapalıyken tablo boşaltılır ve
+  eski yola dokunulmaz. "Motor durdu" satırına `coklu segment` sayacı eklendi.
+- `src/EngineOptions.cs`: `MultiSegment` (varsayılan `false`), `Describe()` açıkken `coklu-segment`.
+- `src/AppConfig.cs`: `multi_segment` anahtarı okunur/yazılır, motora aktarılır.
+- Otomatik tarama (`StrategyScan`) kendi seçeneklerini kurduğu için etkilenmez.
+- Testler: yeni `tests/HelloTrackerTests.cs` (16 test: iki/üç segment, IPv6, ad segment başında,
+  uzantı başlığı bölünmüş, yanlış sıra no / başka akış, süre dolması, akış sınırı, SNI'siz uzun
+  ClientHello, `FindSniIn`, `TlsRecordLength`, `BuildFakeSegment`). `tests/TestPackets.cs`'e
+  SNI'den önce ~1,2 KB key_share ekleyen `ClientHello(..., padBeforeSni)` aşırı yüklemesi;
+  `test.ps1` `$underTest` listesine `HelloTracker.cs` eklendi.
+- `README.md`: ayar tablosuna `multi_segment`.
+
+**Yeni ayar:** `config.ini` → `multi_segment=0` (varsayılan kapalı; `1` = açık). Arayüzde onay
+kutusu yok; arayüz kaydederken değeri korur.
+
+**Derleme:** Yerelde mono `mcs -langversion:5 -warn:2` ile tüm `src/*.cs` (WinForms/ServiceProcess
+referanslarıyla) ve test projesi hatasız, uyarısız derlendi. Testler: 51 testten 44'ü geçti,
+0 başarısız, `WinDivert.dll` gerektiren 7 test Linux'ta atlandı (CI'da Windows'ta çalışır).
+
+**Windows'ta test**
+1. `powershell -ExecutionPolicy Bypass -File test.ps1` → 51/51 geçmeli.
+2. `build.ps1`, arayüzü açıp bir kez **Başlat/Durdur** (`config.ini`'ye `multi_segment=0` yazılır).
+3. `build\config.ini` içinde `multi_segment=1` yapın, **Başlat** → günlükte `Strateji: ... coklu-segment`.
+4. Chrome/Edge'de (ML-KEM varsayılan açık; `chrome://flags` → *TLS 1.3 post-quantum* = Enabled)
+   engelli siteleri ve Discord web'i açın. **Durdur** → "Motor durdu ... coklu segment: N" satırında
+   N > 0 olmalı (0 ise tarayıcı ClientHello'yu tek pakette yolluyor ya da SNI ilk segmentte).
+5. Aynı siteleri `multi_segment=0` ile karşılaştırın; açıkken bağlantı sorunu (yavaş açılma,
+   `ERR_CONNECTION_RESET`) artarsa ayarı kapatın. İsteğe bağlı: Wireshark'ta
+   `tls.handshake.type == 1` ile ClientHello'nun iki segmente yayıldığını ve ikinci segmentin
+   SNI'de bölündüğünü görebilirsiniz.
+6. Servis için ayarı değiştirdikten sonra **Servis olarak kur**'a yeniden basın.
+
+**Bilinen riskler / kalan iş**
+- Sahte devam segmenti, DPI'ın ilk segmenti gerçek, ikinciyi sahte görmesine dayanır; TTL
+  yönteminde M3'teki mesafe sorunu aynen geçerli.
+- Ağ kartının LSO/TSO özelliği açıksa WinDivert ClientHello'yu tek büyük paket olarak görebilir;
+  bu durumda zaten eski yol (tek pakette SNI) çalışır ve sayaç artmaz.
+- Varsayılanı açmak proje sahibinin denemesinden sonra ayrı bir karar (`EngineOptions.MultiSegment`).
+- Gerçek tarayıcıdan alınmış ClientHello örneği testlere eklenmedi (yalnızca yapay örnek).
+
+**Sıradaki madde:** M3 (otomatik TTL), ardından D1.
 
 ---
 
