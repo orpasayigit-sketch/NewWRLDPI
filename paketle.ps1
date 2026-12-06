@@ -40,14 +40,15 @@ KURULUM/CALISTIRMA
 
   NOT: "DNS:" listesi "Otomatik" kalsin - Turkiye'de engelin buyuk kismi DNS
        kacirmasidir; program once sifreli DNS'in (DoH) calistigini sinar, calisiyorsa
-       acar, calismiyorsa DNS'e DOKUNMAZ (internet kesilmez). Eski ayar dns-yedek.ini
-       dosyasina yedeklenir; "DNS'i geri al" onu geri yukler.
+       acar, calismiyorsa DNS'e DOKUNMAZ (internet kesilmez). Eski ayar
+       %ProgramData%\NewWRLDPI\dns-yedek.ini dosyasina yedeklenir; "DNS'i geri al" onu
+       geri yukler. Durdururken DoH motor kapaliyken bir daha sinanir; gecmezse geri alinir.
 
 YURT / OKUL / IS AGINDA (VPN ve dis DNS engelli)
   1) "Tani (rapor)" dugmesine basin (motor kapaliyken, ~30 sn). Exe yaninda
      tani-raporu.txt olusur; sonundaki OZET bolumune bakin.
   2) ozet.engel_turu "SNI" ise: "Otomatik bul" -> "Servis olarak kur".
-     "DNS" ise: DNS listesi "Otomatik" kalsin.
+     "DNS sinkhole" ise: DNS listesi "Otomatik" kalsin (Windows 11).
      "IP" ise: tani-raporu.txt dosyasini gelistiriciye iletin.
   3) Program acilinca internet kesildiyse: programi yeniden acin (bozuk DNS'i
      kendisi geri alir) ya da "DNS'i geri al" deyin.

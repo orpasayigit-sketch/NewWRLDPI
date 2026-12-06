@@ -92,7 +92,9 @@ namespace NewWRLDPI
             BuildUi();
             ApplyConfigToUi();
             // Onceki calistirmadan bozuk DNS kaldiysa (orn. surec oldurulmus) duzelt.
-            System.Threading.ThreadPool.QueueUserWorkItem(state =>
+            // Pencere gosterildikten sonra: tanitici (handle) olusmadan log yazilirsa
+            // InvokeRequired false doner ve TextBox yanlis is parcaciginda olusur.
+            Shown += (s, e) => System.Threading.ThreadPool.QueueUserWorkItem(state =>
             {
                 try { DnsHelper.RecoverIfBroken(AppendLog); } catch { }
             });
@@ -559,10 +561,7 @@ namespace NewWRLDPI
             }
 
             SaveUiToConfig();
-            // Tarama DNS cozumlemesine dayanir; DNS karari taramadan ONCE ve
-            // es zamanli alinir (motor kapali: sonda korumasiz hatti olcer).
-            try { DnsHelper.Apply(_cfg, AppendLog); }
-            catch (Exception ex) { AppendLog("DNS ayarlanamadı: " + ex.Message); }
+            var scanCfg = _cfg;
 
             _scanning = true;
             _scanCancel = false;
@@ -575,6 +574,11 @@ namespace NewWRLDPI
             {
                 List<ScanResult> results = null;
                 string error = null;
+                // Tarama DNS cozumlemesine dayanir; DNS karari taramadan ONCE, ama bu
+                // is parcaciginda (sonda + netsh ~10 s; UI donmasin). Motor kapali:
+                // sonda korumasiz hatti olcer.
+                try { DnsHelper.Apply(scanCfg, AppendLog); }
+                catch (Exception ex) { AppendLog("DNS ayarlanamadı: " + ex.Message); }
                 try
                 {
                     string runError;

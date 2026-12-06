@@ -15,6 +15,23 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("AppConfig.FromLines: stub anahtarlari", StubKeys);
             TestRunner.Add("AppConfig.ToLines: dns_mode yazilir, set_dns yazilmaz", ToLines);
             TestRunner.Add("AppConfig: gidis-donus", RoundTrip);
+            TestRunner.Add("AppConfig: ipv6 / multi_segment okunur, yazilir, motora gecer (M1/M2 geri gelmesin)", Ipv6MultiSegmentRoundTrip);
+        }
+
+        private static void Ipv6MultiSegmentRoundTrip()
+        {
+            var c = AppConfig.FromLines(new[] { "ipv6=1", "multi_segment=1" });
+            Assert.True(c.HandleIPv6, "ipv6=1 okunur");
+            Assert.True(c.MultiSegment, "multi_segment=1 okunur");
+            var o = c.ToEngineOptions();
+            Assert.True(o.HandleIPv6, "motora ipv6 gecer");
+            Assert.True(o.MultiSegment, "motora multi_segment gecer");
+            string all = string.Join("\n", c.ToLines().ToArray());
+            Assert.True(all.IndexOf("ipv6=1") >= 0, "ipv6 yazilir: " + all);
+            Assert.True(all.IndexOf("multi_segment=1") >= 0, "multi_segment yazilir: " + all);
+            var d = AppConfig.FromLines(new string[0]);
+            Assert.False(d.HandleIPv6, "varsayilan ipv6 kapali");
+            Assert.False(d.MultiSegment, "varsayilan multi_segment kapali");
         }
 
         private static void Default()

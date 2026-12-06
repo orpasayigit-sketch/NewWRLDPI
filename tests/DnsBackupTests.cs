@@ -13,6 +13,109 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("DnsBackup.IsOurs: hepsi bizimse true", IsOurs_All);
             TestRunner.Add("DnsBackup.IsOurs: karisik / bos -> false", IsOurs_Mixed);
             TestRunner.Add("DnsBackup: arayuz adinda bosluk ve Turkce karakter", UnicodeName);
+            TestRunner.Add("DnsBackup.NormalizeOurs: statik liste tamamen bizimse dhcp yazilir", NormalizeOurs);
+            TestRunner.Add("DnsBackup.Merge: bizim sunucularimizi tasiyan arayuz icin eski yedek korunur", MergeKeepsExisting);
+            TestRunner.Add("DnsBackup.Merge: yeni anlik goruntude olmayan (kapali) arayuz yedekte kalir", MergeKeepsDown);
+            TestRunner.Add("DnsBackup.RestorePlan: kapali arayuz de geri yuklenir", RestorePlanDown);
+            TestRunner.Add("DnsBackup.RestorePlan: bizim sunucularimiz asla statik geri yuklenmez", RestorePlanOurs);
+            TestRunner.Add("DnsBackup.RestorePlan: yedek yoksa acik arayuzler dhcp", RestorePlanNoBackup);
+            TestRunner.Add("DnsBackup.RestorePlan: yedekte olmayan acik arayuze dokunulmaz", RestorePlanUntouched);
+        }
+
+        private static void NormalizeOurs()
+        {
+            var b = new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "1.1.1.1,8.8.8.8", V6 = "2606:4700:4700::1111" };
+            DnsBackup.NormalizeOurs(b);
+            Assert.Equal("dhcp", b.V4, "v4 bizim -> dhcp");
+            Assert.Equal("dhcp", b.V6, "v6 bizim -> dhcp");
+            var c = new DnsIfaceBackup { Name = "Eth", Guid = "{B}", V4 = "10.0.0.2,1.1.1.1", V6 = "dhcp" };
+            DnsBackup.NormalizeOurs(c);
+            Assert.Equal("10.0.0.2,1.1.1.1", c.V4, "karisik liste dokunulmaz");
+            Assert.Equal("dhcp", c.V6, "dhcp kalir");
+        }
+
+        private static void MergeKeepsExisting()
+        {
+            var existing = new DnsBackupFile { AppliedMode = "doh_windows" };
+            existing.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "10.0.0.2", V6 = "dhcp" });
+            var fresh = new DnsBackupFile { AppliedMode = "doh_windows" };
+            fresh.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "1.1.1.1,8.8.8.8", V6 = "2606:4700:4700::1111" });
+            fresh.Interfaces.Add(new DnsIfaceBackup { Name = "Ethernet", Guid = "{B}", V4 = "dhcp", V6 = "dhcp" });
+            var m = DnsBackup.Merge(existing, fresh);
+            Assert.Equal(2, m.Interfaces.Count, "iki arayuz");
+            DnsIfaceBackup wifi = null, eth = null;
+            foreach (var i in m.Interfaces) { if (i.Guid == "{A}") wifi = i; if (i.Guid == "{B}") eth = i; }
+            Assert.NotNull(wifi, "wifi var"); Assert.NotNull(eth, "eth var");
+            Assert.Equal("10.0.0.2", wifi.V4, "eski yedek korunur (1.1.1.1 'orijinal' yazilmaz)");
+            Assert.Equal("dhcp", eth.V4, "yeni arayuz eklenir");
+        }
+
+        private static void MergeKeepsDown()
+        {
+            var existing = new DnsBackupFile();
+            existing.Interfaces.Add(new DnsIfaceBackup { Name = "Ethernet", Guid = "{B}", V4 = "10.0.0.9", V6 = "dhcp" });
+            var fresh = new DnsBackupFile();
+            fresh.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "dhcp", V6 = "dhcp" });
+            var m = DnsBackup.Merge(existing, fresh);
+            Assert.Equal(2, m.Interfaces.Count, "kapali arayuz kaybolmaz");
+            var mNull = DnsBackup.Merge(null, fresh);
+            Assert.Equal(1, mNull.Interfaces.Count, "eski yedek yoksa yeni kullanilir");
+            // Yeni anlik goruntude bizim sunucular varsa ve eski yedek yoksa: dhcp.
+            var fresh2 = new DnsBackupFile();
+            fresh2.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "1.1.1.1", V6 = "dhcp" });
+            Assert.Equal("dhcp", DnsBackup.Merge(null, fresh2).Interfaces[0].V4, "bizim -> dhcp");
+        }
+
+        private static List<KeyValuePair<string, string>> Up(params string[] nameGuid)
+        {
+            var l = new List<KeyValuePair<string, string>>();
+            for (int i = 0; i + 1 < nameGuid.Length; i += 2) l.Add(new KeyValuePair<string, string>(nameGuid[i], nameGuid[i + 1]));
+            return l;
+        }
+
+        private static void RestorePlanDown()
+        {
+            var b = new DnsBackupFile();
+            b.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "dhcp", V6 = "dhcp" });
+            b.Interfaces.Add(new DnsIfaceBackup { Name = "Ethernet", Guid = "{B}", V4 = "10.0.0.2,10.0.0.3", V6 = "fd00::1" });
+            var plan = DnsBackup.RestorePlan(b, Up("Wi-Fi", "{A}"));   // Ethernet kapali
+            Assert.Equal(2, plan.Count, "kapali Ethernet de planda");
+            RestoreStep eth = null;
+            foreach (var s in plan) if (s.Guid == "{B}") eth = s;
+            Assert.NotNull(eth, "eth adimi");
+            Assert.Equal("Ethernet", eth.Name, "ad");
+            Assert.NotNull(eth.V4, "statik v4");
+            Assert.Equal(2, eth.V4.Length, "iki v4 sunucu");
+            Assert.Equal("fd00::1", eth.V6[0], "v6 statik");
+        }
+
+        private static void RestorePlanOurs()
+        {
+            var b = new DnsBackupFile();
+            b.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "1.1.1.1,8.8.8.8", V6 = "2606:4700:4700::1111" });
+            var plan = DnsBackup.RestorePlan(b, Up("Wi-Fi", "{A}"));
+            Assert.Equal(1, plan.Count, "bir adim");
+            Assert.Null(plan[0].V4, "bizim v4 -> dhcp");
+            Assert.Null(plan[0].V6, "bizim v6 -> dhcp");
+        }
+
+        private static void RestorePlanNoBackup()
+        {
+            var plan = DnsBackup.RestorePlan(null, Up("Wi-Fi", "{A}", "Ethernet", "{B}"));
+            Assert.Equal(2, plan.Count, "acik arayuzler");
+            foreach (var s in plan) { Assert.Null(s.V4, "dhcp v4"); Assert.Null(s.V6, "dhcp v6"); }
+        }
+
+        private static void RestorePlanUntouched()
+        {
+            var b = new DnsBackupFile();
+            b.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "dhcp", V6 = "dhcp" });
+            var plan = DnsBackup.RestorePlan(b, Up("Wi-Fi", "{A}", "vEthernet", "{C}"));
+            Assert.Equal(1, plan.Count, "yedekte olmayan vEthernet'e dokunulmaz");
+            // Yedekteki ad eskiyse (kullanici arayuzu yeniden adlandirdi) guid ile eslesen guncel ad kullanilir.
+            var b2 = new DnsBackupFile();
+            b2.Interfaces.Add(new DnsIfaceBackup { Name = "Eski Ad", Guid = "{A}", V4 = "dhcp", V6 = "dhcp" });
+            Assert.Equal("Wi-Fi", DnsBackup.RestorePlan(b2, Up("Wi-Fi", "{A}"))[0].Name, "guncel ad");
         }
 
         private static void RoundTrip()

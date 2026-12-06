@@ -84,10 +84,39 @@ açılmıyor. Tasarım notu: `docs/superpowers/specs/2026-12-06-yurt-agi-dns-des
    programı açın → `Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı`.
 6. Gönderilecekler: `tani-raporu.txt`, `tarama-sonucu.txt`, günlük metni.
 
+**İnceleme sonrası düzeltmeler (aynı gün, tam dal incelemesi):**
+- Windows DoH motor açıkken sınanıp motor kapanınca yerinde kalıyordu (parçalama DoH'un kendi
+  TLS'ini geçiriyorsa pencere kapanınca DNS ölür): `Teardown` artık motor kapalıyken yeniden
+  sınar; geçmiyorsa yedekten geri alır (`DnsPolicy.OnTeardown`). Sonda sürerken Durdur
+  gelirse eski `Apply` uygulamaz (nesil sayacı).
+- Yedek, programın kendi yazdığı 1.1.1.1'i "orijinal" kaydedebiliyordu (arayüzden sonra servis
+  kurulumu: servis klasöründe yedek yok → yeni anlık görüntü). Yedek artık makine çapında tek
+  dosya (`%ProgramData%\NewWRLDPI\dns-yedek.ini`), arayüz başına eski yedekle birleştirilir
+  (`DnsBackup.Merge`), bizim statik liste asla geri yazılmaz (`RestorePlan`), yedek yazılamazsa
+  DNS değiştirilmez. Geri alma yedekteki her arayüzü (kapalı olsa da) kapsar, yedekte olmayana
+  dokunmaz.
+- `AppConfig` yeniden yazılırken `ipv6` / `multi_segment` (M1/M2) düşmüştü; geri geldi, gidiş-dönüş
+  testi eklendi.
+- Tüm DNS değişiklikleri tek sırada: süreç içi kilit + `Global\NewWRLDPI.Dns` mutex (arayüz,
+  servis, arka plan). Sonda düştüğünde mevcut DNS bizimse ve yedek varsa eski ayara dönülür;
+  yedek yoksa (v1.2) DHCP DNS'i yanıt veriyorsa DHCP'ye dönülür.
+- Tanı: zaman aşımında rapor kopyadan üretilir (geç yazan bölümler "Collection was modified"
+  vermez); ölçülmemiş tcp443 "SNI engeli" sayılmaz (`ölçülemedi`); dış UDP 53 ölçülmediyse
+  `ölçülemedi`; hedef adları paralel çözülür; iş parçacığı gövdeleri `Guarded` (beklenmeyen hata
+  süreci düşürmez); `ThreadPool.SetMinThreads(32)`.
+- Öneri metinleri var olmayan `local_stub` modunu önermiyor; `Otomatik bul` DNS kararı UI yerine
+  tarama iş parçacığında; açılış kurtarması `Shown` sonrasında.
+- Testler: 120 → 137.
+
 **Bilinen riskler / kalan iş**
 - "Otomatik bul"un FortiGate SNI RST'sine karşı çalışan bir yöntem bulup bulamayacağı
   bilinmiyor (M10); bulamazsa Aşama 2 (ör. SNI'siz/ECH, ya da farklı yaklaşım) gerekir.
 - `local_stub` seçeneği arayüzde görünür ama bu sürümde iş yapmaz (açıkça loglanır).
+- Ertelenen küçük bulgular: netsh çıktısı `ReadToEnd` sonrası `WaitForExit` (takılırsa zaman
+  aşımı işlemez); IPv6 DoH çözümleyicisi ve ikincil çözümleyici sınanmadan uygulanır; DoH HTTP
+  ayrıştırmasında bozuk `Content-Length` kenar durumları; `guncelle.ps1` `dns_mode=system`'i
+  `auto` yapar; `doh_endpoints` okunur ama kullanılmaz; `--set-dns/--reset-dns` winexe'de
+  çıktı göstermez; `ApplyDnsAsync` paylaşılan `_cfg`'yi kullanır.
 - Tanı raporu LAN/yurt/genel IP içerir; kullanıcı paylaşmadan önce bilgilendirildi (README).
 - `DohEndpoint.Default` önyükleme IP'leri zamanla değişebilir; rapor hangilerinin çalıştığını
   gösterir, `doh_endpoints` ile değiştirilebilir.

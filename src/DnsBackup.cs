@@ -119,9 +119,19 @@ namespace NewWRLDPI
         }
     }
 
+    // ResetDns'in bir arayuz icin yapacagi is: V4/V6 null = DHCP, degilse statik liste.
+    internal sealed class RestoreStep
+    {
+        public string Name;
+        public string Guid;
+        public string[] V4;
+        public string[] V6;
+    }
+
     internal static class DnsBackup
     {
         public const string FileName = "dns-yedek.ini";
+        public const string ProgramDataDir = "NewWRLDPI";
 
         // Programin kendisinin yazdigi sunucular. Mevcut ayar tamamen bunlardan
         // olusuyorsa "bizim" sayilir; yedek uzerine yazilmaz.
@@ -143,6 +153,95 @@ namespace NewWRLDPI
                 if (!Ours.Contains(s.Trim())) return false;
             }
             return any;
+        }
+
+        // Statik liste tamamen bizim sunucularimizdan olusuyorsa bu "orijinal ayar"
+        // degil, onceki calistirmanin kalintisidir: yedege DHCP yazilir. Aksi halde
+        // geri yukleme 1.1.1.1'i statik birakir ve DNS'i kesen agda internet gitmis olur.
+        public static void NormalizeOurs(DnsIfaceBackup b)
+        {
+            if (b == null) return;
+            if (!b.V4IsDhcp && IsOurs(b.V4Servers())) b.V4 = "dhcp";
+            if (!b.V6IsDhcp && IsOurs(b.V6Servers())) b.V6 = "dhcp";
+        }
+
+        // Yeni anlik goruntuyu eski yedekle arayuz basina birlestir:
+        //  - arayuz su an bizim sunucularimizi tasiyorsa eski yedek girdisi korunur
+        //    (gercek orijinal orada),
+        //  - eski yedekte olup yeni goruntude olmayan (kapali) arayuz kalir,
+        //  - geri kalan icin yeni goruntu (bizim -> dhcp'ye normalize edilmis) kullanilir.
+        public static DnsBackupFile Merge(DnsBackupFile existing, DnsBackupFile fresh)
+        {
+            var m = new DnsBackupFile();
+            m.AppliedMode = fresh != null ? fresh.AppliedMode : (existing != null ? existing.AppliedMode : "");
+            if (existing != null) m.Created = existing.Created;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (fresh != null)
+            {
+                foreach (var f in fresh.Interfaces)
+                {
+                    DnsIfaceBackup old = existing == null ? null : Find(existing, f.Guid, f.Name);
+                    bool oursNow = (!f.V4IsDhcp && IsOurs(f.V4Servers())) || (!f.V6IsDhcp && IsOurs(f.V6Servers()));
+                    DnsIfaceBackup pick;
+                    if (old != null && oursNow)
+                        pick = old;
+                    else
+                    {
+                        pick = new DnsIfaceBackup { Name = f.Name, Guid = f.Guid, V4 = f.V4, V6 = f.V6, DhcpV4 = f.DhcpV4 };
+                        NormalizeOurs(pick);
+                    }
+                    m.Interfaces.Add(pick);
+                    seen.Add(Key(pick));
+                }
+            }
+            if (existing != null)
+                foreach (var o in existing.Interfaces)
+                    if (!seen.Contains(Key(o))) { m.Interfaces.Add(o); seen.Add(Key(o)); }
+            return m;
+        }
+
+        private static string Key(DnsIfaceBackup b)
+        {
+            return string.IsNullOrEmpty(b.Guid) ? ("name:" + b.Name) : ("guid:" + b.Guid);
+        }
+
+        private static DnsIfaceBackup Find(DnsBackupFile f, string guid, string name)
+        {
+            foreach (var x in f.Interfaces)
+                if (!string.IsNullOrEmpty(guid) && string.Equals(x.Guid, guid, StringComparison.OrdinalIgnoreCase)) return x;
+            foreach (var x in f.Interfaces)
+                if (string.IsNullOrEmpty(x.Guid) && string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)) return x;
+            return null;
+        }
+
+        // Geri yukleme plani (saf). upIfaces: (ad, guid) su an bagli arayuzler.
+        //  - yedek varsa yedekteki HER arayuz geri yuklenir (kapali olsa da; netsh adla kabul eder),
+        //    yedekte olmayan arayuze dokunulmaz; ad guid ile eslesen guncel addan alinir;
+        //  - bizim sunucularimizdan olusan statik liste asla geri yazilmaz (DHCP);
+        //  - yedek yoksa bagli arayuzlerin hepsi DHCP.
+        public static List<RestoreStep> RestorePlan(DnsBackupFile backup, IList<KeyValuePair<string, string>> upIfaces)
+        {
+            var plan = new List<RestoreStep>();
+            if (backup == null)
+            {
+                if (upIfaces != null)
+                    foreach (var u in upIfaces) plan.Add(new RestoreStep { Name = u.Key, Guid = u.Value });
+                return plan;
+            }
+            foreach (var b in backup.Interfaces)
+            {
+                var s = new RestoreStep { Name = b.Name, Guid = b.Guid };
+                if (upIfaces != null && !string.IsNullOrEmpty(b.Guid))
+                    foreach (var u in upIfaces)
+                        if (string.Equals(u.Value, b.Guid, StringComparison.OrdinalIgnoreCase)) { s.Name = u.Key; break; }
+                if (string.IsNullOrEmpty(s.Name)) continue;
+                string[] v4 = b.V4Servers();
+                string[] v6 = b.V6Servers();
+                s.V4 = (v4.Length == 0 || IsOurs(v4)) ? null : v4;
+                s.V6 = (v6.Length == 0 || IsOurs(v6)) ? null : v6;
+                plan.Add(s);
+            }
+            return plan;
         }
 
         public static DnsBackupFile Load(string path)

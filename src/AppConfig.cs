@@ -20,6 +20,8 @@ namespace NewWRLDPI
         public FakeMethod? FakeMethods = null;
         public bool? ReverseFrag = null;
         public SplitMode? Mode = null;
+        public bool HandleIPv6 = false;    // IPv6 TCP isleme (M1); deneysel, varsayilan kapali
+        public bool MultiSegment = false;  // cok segmentli ClientHello takibi (M2); varsayilan kapali
 
         // DNS: auto = sondaya gore (Win11 DoH -> yerel stub -> dokunma).
         // Eski 'set_dns=0' -> system, 'set_dns=1' -> auto.
@@ -80,6 +82,8 @@ namespace NewWRLDPI
             if (map.TryGetValue("fake_method", out s)) c.FakeMethods = EngineOptions.ParseFakeMethods(s);
             if (map.TryGetValue("split_mode", out s)) c.Mode = EngineOptions.ParseSplitMode(s);
             if (map.TryGetValue("reverse_frag", out s)) c.ReverseFrag = Flag(s);
+            if (map.TryGetValue("ipv6", out s)) c.HandleIPv6 = Flag(s);
+            if (map.TryGetValue("multi_segment", out s)) c.MultiSegment = Flag(s);
 
             // Eski anahtar once, yeni anahtar varsa onu ezer.
             if (map.TryGetValue("set_dns", out s)) c.DnsMode = Flag(s) ? DnsMode.Auto : DnsMode.System;
@@ -104,6 +108,8 @@ namespace NewWRLDPI
                 "block_quic=" + (BlockQuic ? "1" : "0"),
                 "fake_desync=" + (FakeDesync ? "1" : "0"),
                 "fake_ttl=" + FakeTtl,
+                "ipv6=" + (HandleIPv6 ? "1" : "0"),
+                "multi_segment=" + (MultiSegment ? "1" : "0"),
                 "# dns_mode: auto | system | doh_windows | local_stub",
                 "dns_mode=" + DnsPolicy.ModeToString(DnsMode),
                 "dns1=" + DnsPrimary,
@@ -136,6 +142,8 @@ namespace NewWRLDPI
             o.BlockQuic = BlockQuic;
             o.FakeDesync = FakeDesync;
             o.FakeTtl = FakeTtl;
+            o.HandleIPv6 = HandleIPv6;
+            o.MultiSegment = MultiSegment;
             if (FakeMethods.HasValue) o.FakeMethods = FakeMethods.Value;
             if (ReverseFrag.HasValue) o.ReverseFrag = ReverseFrag.Value;
             if (Mode.HasValue) o.Mode = Mode.Value;

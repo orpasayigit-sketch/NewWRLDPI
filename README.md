@@ -81,16 +81,23 @@ Ardından uygulamaları tepsiden tamamen kapatıp yeniden açın.
 bağlantılarını alan adına (SNI) bakarak sıfırlayabilir. Böyle bir ağda DNS'i elle 1.1.1.1 yapmak
 **interneti tamamen keser**; eski sürümler de başlarken bunu yaptığı için aynı sonucu veriyordu.
 
-v1.3.0'dan itibaren program **DNS'i değiştirmeden önce sınar ve asla interneti kesmez:**
+v1.3.0'dan itibaren program **DNS'i değiştirmeden önce sınar; sınama geçmezse DNS'e dokunmaz:**
 
 - **Sınama:** `Otomatik` ve `Windows DoH` modlarında önce seçili çözümleyiciye (ör. 1.1.1.1)
   Windows'un yapacağı DoH isteğinin aynısı gönderilir. Yanıt gelmiyorsa DNS'e dokunulmaz;
   günlükte `DNS değiştirilmedi: …` satırı görünür ve internet olduğu gibi kalır.
-- **Yedek:** DNS değiştirilecekse mevcut ayar (arayüz başına, DHCP/statik) exe yanındaki
-  `dns-yedek.ini` dosyasına yazılır. **"DNS'i geri al"** / `--reset-dns` bu yedeği geri yükler.
+- **Yedek:** DNS değiştirilecekse mevcut ayar (arayüz başına, DHCP/statik)
+  `%ProgramData%\NewWRLDPI\dns-yedek.ini` dosyasına yazılır (arayüz, servis ve komut satırı aynı
+  yedeği görür). Programın kendi yazdığı sunucular (1.1.1.1 vb.) asla "orijinal ayar" diye
+  kaydedilmez. Yedek yazılamazsa DNS değiştirilmez. **"DNS'i geri al"** / `--reset-dns` bu
+  yedeği geri yükler.
 - **Kurtarma:** Program açılırken (arayüz, arka plan, servis) önceki çalıştırmadan bozuk DNS
   kaldığını görürse (bizim yazdığımız sunucular var ama ad çözülmüyor) yedeği kendiliğinden geri
-  yükler: `Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı`.
+  yükler: `Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı`. Yedek yoksa (v1.2 ve
+  öncesi yazmazdı) ağın DHCP ile verdiği DNS yanıt veriyorsa DHCP'ye döner.
+- **Durdururken:** Windows DoH motor açıkken sınanmıştı (parçalama DoH'un kendi bağlantısını da
+  geçiriyor olabilir). **Durdur** / pencere kapatma / servis durdurma sırasında motor kapalıyken
+  bir kez daha sınanır: geçiyorsa DoH kalıcı kalır, geçmiyorsa DNS yedekten geri alınır.
 - **Motor önce:** DNS sınaması motor başladıktan sonra yapılır; böylece DoH'un kendi TLS
   bağlantısı da parçalamadan geçer.
 
@@ -109,11 +116,11 @@ Sonuca göre:
 | `ozet.engel_turu` | Ne yapmalı |
 |---|---|
 | `TLS RST/düşürme (SNI engeli)` — DNS temiz, TLS el sıkışması sıfırlanıyor | ISS engeliyle aynı yol: **"Bağlantıyı test et"**, geçmiyorsa **"Otomatik bul"**, bulunan yöntemle **"Servis olarak kur"**. |
-| `DNS sinkhole` — yurt DNS'i sahte/özel IP veriyor, en az bir DoH ucu çalışıyor | DNS modunu `Otomatik` bırakın; Windows DoH çalışmıyorsa `Yerel DNS (DoH)` (bkz. aşağı). |
+| `DNS sinkhole` — yurt DNS'i sahte/özel IP veriyor, en az bir DoH ucu çalışıyor | DNS modunu `Otomatik` bırakın (Windows 11: Windows DoH). Windows 10'da ya da Windows DoH sınaması geçmiyorsa bu sürümde çözüm yok: raporu gönderin (bkz. aşağı). |
 | `TCP bağlanamıyor (IP engeli olabilir)` — gerçek IP'ye TCP bile bağlanmıyor | Paket bölme işe yaramaz; `tani-raporu.txt` dosyasını issue ile gönderin (Aşama 2). |
 
-> `Yerel DNS (DoH)` modu (127.0.0.1:53 → DoH) bu sürümde henüz yok: seçilse de hiçbir DoH ucu
-> sınanamadığı için `DNS değiştirilmedi` sonucu verir. Yurt ağında DNS engeli raporla
+> `Yerel DNS (DoH)` modu (127.0.0.1:53 → DoH) bu sürümde henüz yok: seçilse de günlükte
+> `DNS değiştirilmedi: yerel DNS (DoH) bu sürümde henüz yok` yazar. Yurt ağında DNS engeli raporla
 > doğrulanırsa eklenecek.
 
 ## Nasıl çalışır?
@@ -178,7 +185,7 @@ GitHub Actions derlemesi de her gönderimde bu testleri çalıştırır.
 | `--background` | Penceresiz çalışır (Görev Yöneticisi'nden sonlandırılana kadar) |
 | `--service` | Windows servisi olarak çalışır (SCM çağırır) |
 | `--install-service` / `--uninstall-service` | Servisi kurar / kaldırır |
-| `--set-dns <ip>` / `--reset-dns` | DNS'i Windows DoH olarak ayarlar (önce erişim sınanır, eski ayar `dns-yedek.ini`'ye yedeklenir) / yedekten ya da otomatiğe geri alır |
+| `--set-dns <ip>` / `--reset-dns` | DNS'i Windows DoH olarak ayarlar (önce erişim sınanır, eski ayar `%ProgramData%\NewWRLDPI\dns-yedek.ini`'ye yedeklenir) / yedekten ya da otomatiğe geri alır |
 | `--tani` | Ağ tanısı yapar, exe yanına `tani-raporu.txt` yazar ve özeti mesaj kutusunda gösterir (bkz. "Yurt / kurum ağları") |
 | `--help` | Yardım |
 
@@ -215,7 +222,7 @@ servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI`
 | **"Motor zaten çalışıyor" uyarısı** | Servis ya da arka plan süreci zaten çalışıyor. Önce onu durdurun ("Servisi kaldır" ya da Görev Yöneticisi), sonra yeniden deneyin. |
 | **Tarayıcıda açılıyor, uygulama açılmıyor** ya da **"Bağlantıyı test et" BAŞARISIZ** | Seçili yöntem o hatta işe yaramıyor. Servis kuruluysa önce **"Servisi kaldır"**, sonra **"Otomatik bul"**a basın (1-3 dk). Çalışan yöntem bulunursa ayarlara uygulanır; ardından **"Servis olarak kur"**. Hiçbiri geçmezse exe yanındaki `tarama-sonucu.txt` dosyasını bir [issue](https://github.com/orpasayigit-sketch/NewWRLDPI/issues) ile paylaşın. |
 | Bir site hâlâ açılmıyor | Profili değiştirin ya da bölme pozisyonunu deneyin (örn. `1`, `1,3`, `2`). |
-| **Program başlayınca internet tamamen kesildi** (yurt/okul/iş ağı) | Eski sürüm DNS'i sınamadan 1.1.1.1'e çevirmişti. Programı yeniden açın (açılışta bozuk DNS'i kendisi geri alır) ya da **"DNS'i geri al"** / `--reset-dns` çalıştırın. v1.3.0+ DNS'i değiştirmeden önce sınar. |
+| **Program başlayınca internet tamamen kesildi** (yurt/okul/iş ağı) | Eski sürüm DNS'i sınamadan 1.1.1.1'e çevirmişti. Programı yeniden açın (açılışta bozuk DNS'i kendisi geri alır: yedek varsa yedekten, yoksa DHCP DNS'i yanıt veriyorsa DHCP'ye) ya da **"DNS'i geri al"** / `--reset-dns` çalıştırın. v1.3.0+ DNS'i değiştirmeden önce sınar. |
 | **Günlükte `DNS değiştirilmedi: …`** | Hata değil: ağ DoH çözümleyicisine erişimi kesiyor, program da interneti kesmemek için DNS'e dokunmadı. **"Tanı (rapor)"** ile engel türünü ölçün. |
 | **Yurt/okul ağında Discord/Roblox açılmıyor** | Önce **"Tanı (rapor)"**. `ozet.engel_turu` "SNI engeli" ise **"Otomatik bul"**; "DNS sinkhole" ise `Otomatik` modu; "IP engeli" ise raporu issue ile gönderin. Satırın sonundaki `[imza: …]` güvenlik duvarının markasıdır (ör. FortiGate). |
 

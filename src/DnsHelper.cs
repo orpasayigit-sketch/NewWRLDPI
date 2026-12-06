@@ -15,6 +15,7 @@ using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Text;
+using System.Threading;
 using Microsoft.Win32;
 
 namespace NewWRLDPI
@@ -27,9 +28,46 @@ namespace NewWRLDPI
         Auto             // sondaya gore sec
     }
 
+    internal enum TeardownAction
+    {
+        None,   // bu surec DNS'i degistirmemis
+        Keep,   // Windows DoH korumasiz da calisiyor: kalici kalsin (852da41)
+        Reset   // yedekten geri al
+    }
+
     // Saf karar mantigi (test edilir).
     internal static class DnsPolicy
     {
+        private const string StubNotShipped = "yerel DNS (DoH) bu sürümde henüz yok";
+
+        // Motor durduktan sonra ne yapilacak. DoH sondasi motor ACIKKEN gecmisti
+        // (parcalama DoH'un kendi TLS'ini de geciriyor olabilir); motor kapaliyken
+        // korumasiz sonda gecmiyorsa DoH'u birakmak DNS'i oldurur -> geri al.
+        public static TeardownAction OnTeardown(DnsMode modeApplied, bool unprotectedProbeOk)
+        {
+            switch (modeApplied)
+            {
+                case DnsMode.LocalStub: return TeardownAction.Reset;
+                case DnsMode.DohWindows: return unprotectedProbeOk ? TeardownAction.Keep : TeardownAction.Reset;
+                default: return TeardownAction.None;
+            }
+        }
+
+        // DNS degistirilmek istendi ama sonda dustu; mevcut ayar bizim (onceki
+        // calistirmadan, baska agdan) ve yedek varsa: o DoH artik erisilemez, geri al.
+        // Kullanici acikca 'degistirme' dediyse dokunulmaz.
+        public static bool ShouldRevertToBackup(DnsMode requested, DnsMode decided, bool currentIsOurs, bool backupExists)
+        {
+            return requested != DnsMode.System && decided == DnsMode.System && currentIsOurs && backupExists;
+        }
+
+        // Yedek yok (eski surum yazmamisti) ama DNS bizim ve sistem cozmuyor; DHCP'nin
+        // verdigi sunucu duz sorguya yanit veriyorsa DHCP'ye donmek guvenlidir.
+        public static bool ShouldHealWithoutBackup(bool currentIsOurs, bool systemResolves, bool dhcpServerResolves)
+        {
+            return currentIsOurs && !systemResolves && dhcpServerResolves;
+        }
+
         public static DnsMode Decide(DnsMode requested, bool win11, bool windowsDohOk, bool stubDohOk, out string reason)
         {
             reason = "";
@@ -45,15 +83,17 @@ namespace NewWRLDPI
                     return DnsMode.DohWindows;
 
                 case DnsMode.LocalStub:
-                    if (!stubDohOk) { reason = "hiçbir DoH ucuna erişilemedi; yerel DNS başlatılmadı."; return DnsMode.System; }
+                    // stubDohOk, yerel DNS (Asama C) gelince DohSelector.ProbeAll ile dolacak;
+                    // bu surumde hic sinanmaz, o yuzden "erisilemedi" degil "henuz yok" denir.
+                    if (!stubDohOk) { reason = StubNotShipped + "; DNS değiştirilmedi."; return DnsMode.System; }
                     return DnsMode.LocalStub;
 
                 default: // Auto
                     if (win11 && windowsDohOk) return DnsMode.DohWindows;
                     if (stubDohOk) return DnsMode.LocalStub;
                     reason = win11
-                        ? "ne Windows DoH ne de başka bir DoH ucuna erişilebildi; bu ağda DNS değiştirilmiyor."
-                        : "Windows 10'da Windows DoH yok ve hiçbir DoH ucuna erişilemedi; DNS değiştirilmiyor.";
+                        ? "Windows DoH çözümleyicisine erişilemedi; " + StubNotShipped + "; bu ağda DNS değiştirilmiyor."
+                        : "Windows 10'da Windows DoH yok; " + StubNotShipped + "; DNS değiştirilmiyor.";
                     return DnsMode.System;
             }
         }
@@ -86,6 +126,7 @@ namespace NewWRLDPI
     {
         public DnsMode Requested;
         public DnsMode ModeApplied = DnsMode.System;
+        public string Primary = "1.1.1.1";   // Teardown'daki korumasiz sonda icin
         public bool StubRunning;
         public string Message = "";
     }
@@ -103,9 +144,78 @@ namespace NewWRLDPI
         // Bu surecin son Apply sonucu (Teardown bunu kullanir).
         public static DnsApplyResult Current;
 
+        // Tum DNS degisiklikleri (Apply / ResetDns / RecoverIfBroken / SetDns) tek
+        // sirada: surec ici kilit + surecler arasi adli mutex (GUI, servis ve arka
+        // plan sureci ayni makinede ust uste gelebilir). Teardown _generation'i
+        // artirir; uzun sondadan donen eski bir Apply artik uygulamaz.
+        private static readonly object _sync = new object();
+        private static int _generation;
+        private const string CrossProcessMutex = @"Global\NewWRLDPI.Dns";
+        private const int LockTimeoutMs = 20000;
+
+        private static Mutex AcquireCrossProcess()
+        {
+            Mutex m = null;
+            try
+            {
+                m = new Mutex(false, CrossProcessMutex);
+                try { if (!m.WaitOne(LockTimeoutMs)) { m.Dispose(); return null; } }
+                catch (AbandonedMutexException) { /* onceki sahip oldu; kilit bizde */ }
+                return m;
+            }
+            catch
+            {
+                if (m != null) { try { m.Dispose(); } catch { } }
+                return null;   // mutex acilamadi: yalnizca surec ici kilitle devam
+            }
+        }
+
+        private static void ReleaseCrossProcess(Mutex m)
+        {
+            if (m == null) return;
+            try { m.ReleaseMutex(); } catch { }
+            try { m.Dispose(); } catch { }
+        }
+
+        // Yedek makine capinda tek yerde durur: GUI (indirilenler), servis
+        // (%ProgramFiles%) ve komut satiri ayni dosyayi gorur. Eski surumun exe
+        // yanina yazdigi yedek varsa ilk okumada buraya tasinir.
         public static string BackupPath
         {
+            get
+            {
+                string pd = null;
+                try { pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData); } catch { }
+                if (string.IsNullOrEmpty(pd)) pd = Environment.GetEnvironmentVariable("ProgramData");
+                if (string.IsNullOrEmpty(pd)) return LegacyBackupPath;
+                return Path.Combine(Path.Combine(pd, DnsBackup.ProgramDataDir), DnsBackup.FileName);
+            }
+        }
+
+        public static string LegacyBackupPath
+        {
             get { return Path.Combine(AppConfig.AppContextDir(), DnsBackup.FileName); }
+        }
+
+        public static DnsBackupFile LoadBackup()
+        {
+            var b = DnsBackup.Load(BackupPath);
+            if (b != null) return b;
+            string legacy = LegacyBackupPath;
+            if (string.Equals(legacy, BackupPath, StringComparison.OrdinalIgnoreCase)) return null;
+            b = DnsBackup.Load(legacy);
+            if (b != null)
+            {
+                try { SaveBackup(b); DnsBackup.Delete(legacy); } catch { }
+            }
+            return b;
+        }
+
+        private static void SaveBackup(DnsBackupFile f)
+        {
+            string dir = Path.GetDirectoryName(BackupPath);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            DnsBackup.Save(f, BackupPath);
         }
 
         private const int ProbeTimeoutMs = 3000;
@@ -117,7 +227,7 @@ namespace NewWRLDPI
         public static DnsApplyResult Apply(AppConfig cfg, Action<string> log)
         {
             if (log == null) log = delegate { };
-            var res = new DnsApplyResult { Requested = cfg.DnsMode };
+            var res = new DnsApplyResult { Requested = cfg.DnsMode, Primary = cfg.DnsPrimary };
             if (cfg.DnsMode == DnsMode.System)
             {
                 res.Message = "DNS değiştirilmedi (ayar: değiştirme).";
@@ -126,6 +236,7 @@ namespace NewWRLDPI
                 return res;
             }
 
+            int gen = _generation;   // sonda surerken Teardown gelirse uygulanmaz
             bool win11 = IsWindows11();
             bool winDohOk = false;
             if (win11 && (cfg.DnsMode == DnsMode.DohWindows || cfg.DnsMode == DnsMode.Auto))
@@ -146,78 +257,163 @@ namespace NewWRLDPI
 
             string why;
             DnsMode decided = DnsPolicy.Decide(cfg.DnsMode, win11, winDohOk, stubDohOk, out why);
-            switch (decided)
+
+            Mutex m = AcquireCrossProcess();
+            try
             {
-                case DnsMode.DohWindows:
-                    BackupIfNeeded("doh_windows");
-                    res.ModeApplied = DnsMode.DohWindows;
-                    res.Message = SetDohWindows(cfg.DnsPrimary, cfg.DnsSecondary);
-                    break;
-                case DnsMode.LocalStub:
-                    res.ModeApplied = DnsMode.System;
-                    res.Message = "DNS değiştirilmedi: yerel DNS bu sürümde henüz yok.";
-                    break;
-                default:
-                    res.ModeApplied = DnsMode.System;
-                    res.Message = "DNS değiştirilmedi: " + why;
-                    break;
+                lock (_sync)
+                {
+                    if (gen != _generation)
+                    {
+                        res.Message = "DNS değiştirilmedi: sonda sürerken motor durduruldu.";
+                        log(res.Message);
+                        return res;
+                    }
+                    switch (decided)
+                    {
+                        case DnsMode.DohWindows:
+                            if (!BackupIfNeeded("doh_windows"))
+                            {
+                                // Yedek yoksa geri alma / kurtarma da yok: degisiklik yapilmaz.
+                                res.ModeApplied = DnsMode.System;
+                                res.Message = "DNS değiştirilmedi: mevcut DNS ayarı yedeklenemedi (" + BackupPath + ").";
+                                break;
+                            }
+                            res.ModeApplied = DnsMode.DohWindows;
+                            res.Message = SetDohWindows(cfg.DnsPrimary, cfg.DnsSecondary);
+                            break;
+                        case DnsMode.LocalStub:
+                            res.ModeApplied = DnsMode.System;
+                            res.Message = "DNS değiştirilmedi: yerel DNS bu sürümde henüz yok.";
+                            break;
+                        default:
+                            res.ModeApplied = DnsMode.System;
+                            res.Message = "DNS değiştirilmedi: " + why;
+                            // Onceki calistirma (baska agda) DoH birakmis olabilir; sonda az once
+                            // o cozumleyiciye erisilemedigini gosterdi -> birakmak DNS'i oldurur.
+                            bool ours = DnsBackup.IsOurs(DnsBackup.CurrentV4Servers());
+                            bool haveBackup = LoadBackup() != null;
+                            if (DnsPolicy.ShouldRevertToBackup(cfg.DnsMode, decided, ours, haveBackup))
+                            {
+                                try { res.Message += " Önceki çalıştırmadan kalan DoH ayarı bu ağda erişilemez; eski ayara dönüldü: " + ResetDnsLocked(); }
+                                catch (Exception ex) { res.Message += " (eski DNS ayarına dönülemedi: " + ex.Message + ")"; }
+                            }
+                            break;
+                    }
+                    Current = res;
+                }
             }
+            finally { ReleaseCrossProcess(m); }
             log(res.Message);
-            Current = res;
             return res;
         }
 
-        // Bu surecin yaptigi degisikligi geri al. Windows DoH kalici birakilir
-        // (GUI kapaninca Discord yine engellenmesin — bkz. 852da41); yalnizca
-        // yerel stub modunda DNS geri yuklenir (dinleyen kalmayacagi icin).
+        // Bu surecin yaptigi degisikligi geri al. Motor DURDUKTAN sonra cagrilir.
+        // Windows DoH: sonda motor acikken gecmisti (parcalama DoH'un TLS'ini de
+        // geciriyor olabilir); simdi korumasiz yeniden sinanir. Geciyorsa kalici
+        // kalir (852da41: GUI kapaninca Discord yine engellenmesin), gecmiyorsa
+        // yedekten geri alinir — yoksa pencere kapaninca DNS olur. Yerel stub
+        // modunda her zaman geri alinir (dinleyen kalmaz).
         public static void Teardown(Action<string> log)
         {
-            var cur = Current;
-            Current = null;
-            if (cur == null || cur.ModeApplied != DnsMode.LocalStub) return;
+            if (log == null) log = delegate { };
+            Interlocked.Increment(ref _generation);
+            Mutex m = AcquireCrossProcess();
             try
             {
-                string msg = ResetDns();
-                if (log != null) log("DNS geri alındı: " + msg);
+                lock (_sync)
+                {
+                    var cur = Current;
+                    Current = null;
+                    if (cur == null) return;
+                    bool probeOk = false;
+                    if (cur.ModeApplied == DnsMode.DohWindows)
+                    {
+                        string detail;
+                        probeOk = ProbeWindowsStyleDoh(cur.Primary ?? "1.1.1.1", out detail);
+                        log(probeOk
+                            ? "DoH motor kapalıyken de erişilebilir; Windows DoH ayarı kalıyor (geri almak için 'DNS'i geri al')."
+                            : "DoH motor kapalıyken erişilemiyor (" + detail + "); DNS ayarı geri alınıyor.");
+                    }
+                    if (DnsPolicy.OnTeardown(cur.ModeApplied, probeOk) != TeardownAction.Reset) return;
+                    try { log("DNS geri alındı: " + ResetDnsLocked()); }
+                    catch (Exception ex) { log("DNS geri alınamadı: " + ex.Message); }
+                }
             }
-            catch (Exception ex)
-            {
-                if (log != null) log("DNS geri alınamadı: " + ex.Message);
-            }
+            finally { ReleaseCrossProcess(m); }
         }
 
         // Onceki calistirmadan kalan BOZUK ayar varsa duzelt. "Bozuk": DNS bizim
         // sunucularimiza isaret ediyor ve (127.0.0.1'de dinleyen yok YA DA sistem
         // cozumlemesi calismiyor). Kullanicinin kendi elle yazdigi DNS'e dokunulmaz;
-        // calisan DoH ayari da korunur.
+        // calisan DoH ayari da korunur. Yedek varsa yedekten; yoksa (eski surum
+        // yazmamisti) yalnizca DHCP'nin verdigi DNS duz sorguya yanit veriyorsa DHCP'ye.
         public static bool RecoverIfBroken(Action<string> log)
         {
+            if (log == null) log = delegate { };
+            Mutex m = AcquireCrossProcess();
             try
             {
-                var backup = DnsBackup.Load(BackupPath);
-                if (backup == null) return false;
-                var cur = DnsBackup.CurrentV4Servers();
-                if (!DnsBackup.IsOurs(cur)) return false;
+                lock (_sync)
+                {
+                    var cur = DnsBackup.CurrentV4Servers();
+                    if (!DnsBackup.IsOurs(cur)) return false;
 
-                bool loopback = false;
-                foreach (string s in cur) if (s.StartsWith("127.")) loopback = true;
+                    bool loopback = false;
+                    foreach (string s in cur) if (s.StartsWith("127.")) loopback = true;
 
-                bool broken;
-                if (loopback)
-                    broken = DnsProbe.Port53Holder(IPAddress.Loopback) == null;
-                else
-                    broken = !SystemResolves("example.com", 1500);
+                    bool broken;
+                    if (loopback)
+                        broken = DnsProbe.Port53Holder(IPAddress.Loopback) == null;
+                    else
+                    {
+                        FlushDns();   // onbellekteki example.com yanlis "calisiyor" dedirtmesin
+                        broken = !SystemResolves("example.com", 1500);
+                    }
+                    if (!broken) return false;
 
-                if (!broken) return false;
-                string msg = ResetDns();
-                if (log != null) log("Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı. " + msg);
-                return true;
+                    var backup = LoadBackup();
+                    if (backup != null)
+                    {
+                        log("Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı. " + ResetDnsLocked());
+                        return true;
+                    }
+                    bool dhcpResolves = DhcpServerResolves();
+                    if (!DnsPolicy.ShouldHealWithoutBackup(true, false, dhcpResolves))
+                    {
+                        log("DNS bizim sunucularda ve ad çözülmüyor; yedek yok, DHCP DNS'i de yanıt vermiyor (ağ yok olabilir). Dokunulmadı; gerekirse 'DNS'i geri al'.");
+                        return false;
+                    }
+                    log("Eski sürümden kalan (yedeksiz) DNS ayarı DHCP'ye döndürüldü. " + ResetDnsLocked());
+                    return true;
+                }
             }
             catch (Exception ex)
             {
-                if (log != null) log("DNS kurtarma denetimi yapılamadı: " + ex.Message);
+                log("DNS kurtarma denetimi yapılamadı: " + ex.Message);
                 return false;
             }
+            finally { ReleaseCrossProcess(m); }
+        }
+
+        // Bagli bir arayuzun DHCP'den aldigi DNS sunucusu duz UDP 53 sorgusuna yanit veriyor mu?
+        private static bool DhcpServerResolves()
+        {
+            foreach (var ni in GetConnectedInterfaces())
+            {
+                foreach (string s in DnsBackup.ReadDhcp(ni.Id, false).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    IPAddress ip;
+                    if (!IPAddress.TryParse(s.Trim(), out ip)) continue;
+                    try
+                    {
+                        var pr = DnsProbe.PlainResolve(ip, "example.com", DnsMessage.TypeA, 1500);
+                        if (pr.Reachable && pr.Ips.Count > 0) return true;
+                    }
+                    catch { }
+                }
+            }
+            return false;
         }
 
         private static bool SystemResolves(string host, int timeoutMs)
@@ -273,24 +469,20 @@ namespace NewWRLDPI
         // Yedek
         // ----------------------------------------------------------------
 
-        // Mevcut ayar bizim degilse (ya da yedek yoksa) yedekle; bizimse yalnizca modu guncelle.
-        public static void BackupIfNeeded(string appliedMode)
+        // Mevcut ayari eski yedekle arayuz basina birlestirip yaz (DnsBackup.Merge):
+        // bizim sunucularimizi tasiyan arayuz icin eski girdi korunur, bizim olan
+        // statik liste asla "orijinal" diye kaydedilmez. false = yazilamadi; cagiran
+        // DNS'i DEGISTIRMEZ (yedeksiz degisiklik geri alinamaz).
+        public static bool BackupIfNeeded(string appliedMode)
         {
             try
             {
-                var existing = DnsBackup.Load(BackupPath);
-                var cur = DnsBackup.CurrentV4Servers();
-                if (existing == null || !DnsBackup.IsOurs(cur))
-                {
-                    DnsBackup.Save(DnsBackup.Snapshot(appliedMode), BackupPath);
-                }
-                else
-                {
-                    existing.AppliedMode = appliedMode;
-                    DnsBackup.Save(existing, BackupPath);
-                }
+                var existing = LoadBackup();
+                var fresh = DnsBackup.Snapshot(appliedMode);
+                SaveBackup(DnsBackup.Merge(existing, fresh));
+                return true;
             }
-            catch { }
+            catch { return false; }
         }
 
         // ----------------------------------------------------------------
@@ -357,8 +549,17 @@ namespace NewWRLDPI
             string detail;
             if (!ProbeWindowsStyleDoh(primary, out detail))
                 return "DNS değiştirilmedi: " + primary + " DoH erişilemiyor (" + detail + "). Bu ağ dış DNS'i kesiyor olabilir.";
-            BackupIfNeeded("doh_windows");
-            return SetDohWindows(primary, secondary);
+            Mutex m = AcquireCrossProcess();
+            try
+            {
+                lock (_sync)
+                {
+                    if (!BackupIfNeeded("doh_windows"))
+                        return "DNS değiştirilmedi: mevcut DNS ayarı yedeklenemedi (" + BackupPath + ").";
+                    return SetDohWindows(primary, secondary);
+                }
+            }
+            finally { ReleaseCrossProcess(m); }
         }
 
         // Windows 11 yerlesik DoH: sablonlari kaydet (autoupgrade=yes, udpfallback=no),
@@ -390,7 +591,8 @@ namespace NewWRLDPI
         // Yerel stub modu: tum arayuzler 127.0.0.1 / ::1 (yurt agi bunu engelleyemez).
         public static void SetLocalStubDns(string v4, bool v6Loopback)
         {
-            BackupIfNeeded("local_stub");
+            if (!BackupIfNeeded("local_stub"))
+                throw new IOException("mevcut DNS ayarı yedeklenemedi (" + BackupPath + "); DNS değiştirilmedi.");
             foreach (string ip in new[] { "1.1.1.1", "8.8.8.8", "9.9.9.9", "2606:4700:4700::1111" })
                 RunNetsh("dns delete encryption server=" + ip);
             foreach (var ni in GetConnectedInterfaces())
@@ -428,44 +630,51 @@ namespace NewWRLDPI
         // Geri al: yedek varsa oradaki ayara (statik ya da DHCP), yoksa DHCP'ye.
         public static string ResetDns()
         {
-            var backup = DnsBackup.Load(BackupPath);
-            int restoredStatic = 0;
-            foreach (var ni in GetConnectedInterfaces())
-            {
-                DnsIfaceBackup b = null;
-                if (backup != null)
-                    foreach (var x in backup.Interfaces)
-                        if (x.Guid == ni.Id || x.Name == ni.Name) { b = x; break; }
+            Mutex m = AcquireCrossProcess();
+            try { lock (_sync) return ResetDnsLocked(); }
+            finally { ReleaseCrossProcess(m); }
+        }
 
-                if (b != null && !b.V4IsDhcp)
+        // Kilit altinda cagrilir. Plan saf (DnsBackup.RestorePlan): yedekteki her
+        // arayuz, kapali olsa da, geri yuklenir; yedekte olmayana dokunulmaz; bizim
+        // sunucularimizdan olusan statik liste asla geri yazilmaz (DHCP).
+        private static string ResetDnsLocked()
+        {
+            var backup = LoadBackup();
+            var up = new List<KeyValuePair<string, string>>();
+            foreach (var ni in GetConnectedInterfaces()) up.Add(new KeyValuePair<string, string>(ni.Name, ni.Id));
+            var plan = DnsBackup.RestorePlan(backup, up);
+            int restoredStatic = 0;
+            foreach (var st in plan)
+            {
+                if (st.V4 != null)
                 {
-                    string[] s = b.V4Servers();
-                    RunNetsh("interface ip set dns name=\"" + ni.Name + "\" static " + s[0] + " primary validate=no");
-                    for (int i = 1; i < s.Length; i++)
-                        RunNetsh("interface ip add dns name=\"" + ni.Name + "\" " + s[i] + " index=" + (i + 1) + " validate=no");
+                    RunNetsh("interface ip set dns name=\"" + st.Name + "\" static " + st.V4[0] + " primary validate=no");
+                    for (int i = 1; i < st.V4.Length; i++)
+                        RunNetsh("interface ip add dns name=\"" + st.Name + "\" " + st.V4[i] + " index=" + (i + 1) + " validate=no");
                     restoredStatic++;
                 }
                 else
-                    RunNetsh("interface ip set dns name=\"" + ni.Name + "\" dhcp");
+                    RunNetsh("interface ip set dns name=\"" + st.Name + "\" dhcp");
 
-                if (b != null && !b.V6IsDhcp)
+                if (st.V6 != null)
                 {
-                    string[] s = b.V6Servers();
-                    RunNetsh("interface ipv6 set dns name=\"" + ni.Name + "\" static " + s[0] + " primary validate=no");
-                    for (int i = 1; i < s.Length; i++)
-                        RunNetsh("interface ipv6 add dns name=\"" + ni.Name + "\" " + s[i] + " index=" + (i + 1) + " validate=no");
+                    RunNetsh("interface ipv6 set dns name=\"" + st.Name + "\" static " + st.V6[0] + " primary validate=no");
+                    for (int i = 1; i < st.V6.Length; i++)
+                        RunNetsh("interface ipv6 add dns name=\"" + st.Name + "\" " + st.V6[i] + " index=" + (i + 1) + " validate=no");
                 }
                 else
-                    RunNetsh("interface ipv6 set dns name=\"" + ni.Name + "\" dhcp");
+                    RunNetsh("interface ipv6 set dns name=\"" + st.Name + "\" dhcp");
             }
             foreach (string ip in new[] { "1.1.1.1", "8.8.8.8", "9.9.9.9", "2606:4700:4700::1111" })
                 RunNetsh("dns delete encryption server=" + ip);
             FlushDns();
             DnsBackup.Delete(BackupPath);
+            DnsBackup.Delete(LegacyBackupPath);
             Current = null;
             return backup == null
                 ? "DNS otomatiğe (DHCP) döndürüldü ve DoH kayıtları kaldırıldı."
-                : "DNS yedekten geri yüklendi (" + restoredStatic + " statik, diğerleri DHCP); DoH kayıtları kaldırıldı.";
+                : "DNS yedekten geri yüklendi (" + plan.Count + " arayüz, " + restoredStatic + " statik, diğerleri DHCP); DoH kayıtları kaldırıldı.";
         }
 
         // Tani raporu icin kisa durum satiri.

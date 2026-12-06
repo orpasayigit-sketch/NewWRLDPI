@@ -57,6 +57,37 @@ namespace NewWRLDPI
         public string OtherTools = "-";
         public string DnsTools = "-";
         public List<string> Notes = new List<string>();
+
+        // Derin kopya: zaman asiminda Run kopyayi dondurur; geciken bolumler
+        // asil nesneye yazmaya devam eder, Render/Summarize kopyayi okur
+        // ("Collection was modified" olmaz).
+        public DiagData Clone()
+        {
+            var c = new DiagData();
+            c.Version = Version; c.WindowsVersion = WindowsVersion; c.Win11 = Win11; c.EngineState = EngineState; c.When = When;
+            c.SystemRows = new List<string>(SystemRows);
+            c.PlainRows = new List<string>(PlainRows);
+            c.ExternalUdp53Tested = ExternalUdp53Tested; c.ExternalUdp53Blocked = ExternalUdp53Blocked;
+            c.DohRows = new List<string>(DohRows);
+            c.DohTotal = DohTotal; c.DohOkCount = DohOkCount;
+            c.DohWorking = new List<string>(DohWorking);
+            c.WindowsStyleDohLine = WindowsStyleDohLine;
+            c.Targets = new List<DiagTarget>();
+            foreach (var t in Targets)
+                c.Targets.Add(new DiagTarget
+                {
+                    Host = t.Host, SystemIps = t.SystemIps, DohIps = t.DohIps, Sinkhole = t.Sinkhole,
+                    Tcp443Ip = t.Tcp443Ip, Tcp443 = t.Tcp443, Tcp443Tested = t.Tcp443Tested, Tcp443Detail = t.Tcp443Detail,
+                    CertInfo = t.CertInfo, Http80Line = t.Http80Line, Fingerprint = t.Fingerprint
+                });
+            c.ControlTcp443 = ControlTcp443;
+            c.UdpRows = new List<string>(UdpRows);
+            c.UdpOk = UdpOk; c.UdpTotal = UdpTotal;
+            c.Hops = new List<string>(Hops);
+            c.WinDivert = WinDivert; c.OtherTools = OtherTools; c.DnsTools = DnsTools;
+            c.Notes = new List<string>(Notes);
+            return c;
+        }
     }
 
     internal static class NetDiag
@@ -117,28 +148,55 @@ namespace NewWRLDPI
             return c > 0 ? s.Substring(0, c) : s;
         }
 
+        private const string Unmeasured = "ölçülemedi";
+
+        public static string Udp53Verdict(DiagData d)
+        {
+            if (!d.ExternalUdp53Tested) return Unmeasured;
+            return d.ExternalUdp53Blocked ? "ENGELLİ" : "AÇIK";
+        }
+
+        // Is parcacigi govdesi: ne olursa olsun olayi isaretler; beklenmeyen hata
+        // ThreadPool'da yakalanmamis kalip sureci dusurmesin.
+        public static void Guarded(Action body, ManualResetEvent ev, Action<string> onError)
+        {
+            try { body(); }
+            catch (Exception ex) { if (onError != null) { try { onError(ex.Message); } catch { } } }
+            finally { if (ev != null) ev.Set(); }
+        }
+
         public static List<string> Summarize(DiagData d)
         {
             var o = new List<string>();
-            o.Add("ozet.dis_udp53: " + (d.ExternalUdp53Blocked ? "ENGELLİ" : "AÇIK"));
+            o.Add("ozet.dis_udp53: " + Udp53Verdict(d));
             o.Add("ozet.doh: " + d.DohOkCount + "/" + d.DohTotal + " çalışıyor (" +
                 (d.DohWorking.Count == 0 ? "hiçbiri" : string.Join(", ", d.DohWorking.ToArray())) + ")");
             o.Add("ozet.udp_cikis: " + UdpVerdict(d.UdpOk, d.UdpTotal));
 
             bool anySink = false, anyRst = false, anyConnFail = false, anyTls = false;
+            int measured = 0;
             bool allOk = d.Targets.Count > 0;
             string fp = null;
             foreach (var t in d.Targets)
             {
                 string k = Key(t.Host);
                 o.Add("ozet." + k + ".dns: " + SinkShort(t));
+                if (IsSink(t.Sinkhole)) { anySink = true; allOk = false; }
+                if (fp == null && !string.IsNullOrEmpty(t.Fingerprint)) fp = t.Fingerprint;
+                // Zaman asiminda sonda hic calismamis olabilir; varsayilan Timeout'u
+                // RST diye yorumlamak yanlis "SNI engeli" hukmu verir.
+                if (!t.Tcp443Tested && t.Tcp443 != ConnResult.DnsFail)
+                {
+                    o.Add("ozet." + k + ".tcp443: " + Unmeasured);
+                    allOk = false;
+                    continue;
+                }
+                measured++;
                 o.Add("ozet." + k + ".tcp443: " + ConnTest.Short(t.Tcp443));
-                if (IsSink(t.Sinkhole)) anySink = true;
                 if (t.Tcp443 == ConnResult.Reset || t.Tcp443 == ConnResult.Timeout) anyRst = true;
                 if (t.Tcp443 == ConnResult.ConnectTimeout) anyConnFail = true;
                 if (t.Tcp443 == ConnResult.TlsError) anyTls = true;
-                if (t.Tcp443 != ConnResult.Ok || IsSink(t.Sinkhole)) allOk = false;
-                if (fp == null && !string.IsNullOrEmpty(t.Fingerprint)) fp = t.Fingerprint;
+                if (t.Tcp443 != ConnResult.Ok) allOk = false;
             }
 
             // Guvenlik duvari SSL denetimi yapiyorsa sahte sertifikanin vereni onu ele verir
@@ -163,17 +221,21 @@ namespace NewWRLDPI
             if (anyTls) kinds.Add("TLS sertifika müdahalesi (SSL denetimi)");
             if (anyConnFail) kinds.Add("TCP bağlanamıyor (IP engeli olabilir)");
             string kind;
-            if (d.Targets.Count == 0) kind = "ölçülemedi";
+            bool nothingMeasured = measured == 0 && !anySink;
+            if (d.Targets.Count == 0 || nothingMeasured) kind = Unmeasured;
             else if (kinds.Count == 0) kind = allOk ? "engel görünmüyor" : "belirsiz";
             else kind = string.Join(" + ", kinds.ToArray());
             if (fp != null) kind += " [imza: " + fp + "]";
             o.Add("ozet.engel_turu: " + kind);
 
             string advice;
-            if (anySink)
+            if (d.Targets.Count == 0 || nothingMeasured)
+                advice = "Hedef sondaları tamamlanamadı (zaman aşımı); Tanı'yı Discord/Roblox kapalıyken yeniden çalıştırın.";
+            else if (anySink)
             {
+                // Yerel DNS (local_stub) bu surumde yok; var olmayan bir mod onerilmez.
                 advice = d.DohOkCount > 0
-                    ? "DNS'i şifreleyin: dns_mode=local_stub (Windows 11'de doh_windows da olur); ardından 'Otomatik bul'."
+                    ? "DNS'i şifreleyin: DNS modunu Otomatik bırakın (Windows 11: Windows DoH). Windows 10'da yerel DNS henüz yok, raporu iletin. Ardından 'Otomatik bul'."
                     : "DNS sinkhole var ama hiçbir DoH ucuna erişilemiyor; parçalama tek başına yetmez (Aşama 2: tünel). Raporu iletin.";
             }
             else if (anyConnFail && !anyRst)
@@ -201,7 +263,7 @@ namespace NewWRLDPI
             sb.AppendLine();
             sb.AppendLine("## 2. Düz DNS (UDP 53)");
             foreach (string s in d.PlainRows) sb.AppendLine(s);
-            sb.AppendLine("udp53.dis_erisim: " + (d.ExternalUdp53Blocked ? "ENGELLİ" : "AÇIK"));
+            sb.AppendLine("udp53.dis_erisim: " + Udp53Verdict(d));
             sb.AppendLine();
             sb.AppendLine("## 3. DoH");
             foreach (string s in d.DohRows) sb.AppendLine(s);
@@ -291,6 +353,15 @@ namespace NewWRLDPI
             d.WindowsVersion = WindowsVersion();
             object gate = new object();
 
+            // ~20 bloklayan sonda ayni anda kuyruga girer; ThreadPool'un yavas
+            // is parcacigi eklemesi (saniyede ~1) sahte ZAMAN ASIMI uretmesin.
+            try
+            {
+                int w, c; ThreadPool.GetMinThreads(out w, out c);
+                if (w < 32) ThreadPool.SetMinThreads(32, c);
+            }
+            catch { }
+
             var done = new List<ManualResetEvent>();
             Action<string, Action> section = (name, body) =>
             {
@@ -332,18 +403,23 @@ namespace NewWRLDPI
                     break;
                 }
             }
+            // Zaman asiminda geciken bolumler d'ye yazmaya devam eder; cagiran
+            // kopyayi okur (Render/Summarize kilitsiz dolasir).
+            DiagData snap;
+            lock (gate) snap = d.Clone();
+
             // TTL izi en sona: hedef IP'si gerekir, kisa tutulur.
             try
             {
                 string ip = null;
-                lock (gate) if (d.Targets.Count > 0) ip = TcpIp(d.Targets[0]);
+                if (snap.Targets.Count > 0) ip = TcpIp(snap.Targets[0]);
                 IPAddress a;
                 if (ip != null && IPAddress.TryParse(ip, out a))
-                    d.Hops = DnsProbe.TtlTrace(a, 6, 800);
+                    snap.Hops = DnsProbe.TtlTrace(a, 6, 800);
             }
             catch { }
             log("Tanı bitti (" + (sw.ElapsedMilliseconds / 1000) + " s).");
-            return d;
+            return snap;
         }
 
         private static string WindowsVersion()
@@ -391,7 +467,7 @@ namespace NewWRLDPI
             }
             rows.Add("doh.windows: " + (d.Win11 ? "destekleniyor" : "desteklenmiyor (Windows 10)"));
             foreach (string r in DohRegistrations()) rows.Add(r);
-            var b = DnsBackup.Load(DnsHelper.BackupPath);
+            var b = DnsHelper.LoadBackup();
             rows.Add("yedek: " + (b == null ? "yok" : "dns-yedek.ini var (" + b.Created.ToString("yyyy-MM-dd HH:mm") + ", mode=" + b.AppliedMode + ", " + b.Interfaces.Count + " arayüz)"));
             string holder = DnsProbe.Port53Holder(IPAddress.Loopback);
             rows.Add("yerel_dns[127.0.0.1:53]: " + (holder ?? "dinleyen yok"));
@@ -489,7 +565,7 @@ namespace NewWRLDPI
             {
                 int idx = i;
                 evs[i] = new ManualResetEvent(false);
-                ThreadPool.QueueUserWorkItem(_ =>
+                ThreadPool.QueueUserWorkItem(_ => Guarded(() =>
                 {
                     var e = pairs[idx].Key; var ip = pairs[idx].Value;
                     var client = new DohClient();
@@ -513,8 +589,7 @@ namespace NewWRLDPI
                             why += " [" + client.LastCertInfo + "]";
                         rows[idx] = "doh[" + e.Label(ip) + "].discord.com: BAŞARISIZ " + why;
                     }
-                    evs[idx].Set();
-                });
+                }, evs[idx], msg => { rows[idx] = "doh[" + pairs[idx].Key.Label(pairs[idx].Value) + "].discord.com: HATA " + msg; }));
             }
             foreach (var ev in evs) ev.WaitOne(6000);
 
@@ -573,11 +648,11 @@ namespace NewWRLDPI
             {
                 int idx = i;
                 evs[i] = new ManualResetEvent(false);
-                ThreadPool.QueueUserWorkItem(_ =>
+                ThreadPool.QueueUserWorkItem(_ => Guarded(() =>
                 {
                     rows[idx] = new string[PlainNames.Length];
                     IPAddress srv;
-                    if (!IPAddress.TryParse(servers[idx], out srv)) { evs[idx].Set(); return; }
+                    if (!IPAddress.TryParse(servers[idx], out srv)) return;
                     for (int n = 0; n < PlainNames.Length; n++)
                     {
                         var pr = DnsProbe.PlainResolve(srv, PlainNames[n], DnsMessage.TypeA, 1500);
@@ -599,8 +674,7 @@ namespace NewWRLDPI
                             rows[idx][n] = tag + "OK " + pr.IpsText() + " (" + pr.RttMs + " ms)" + lbl;
                         }
                     }
-                    evs[idx].Set();
-                });
+                }, evs[idx], msg => { lock (gate) d.Notes.Add("duz-dns[" + servers[idx] + "]: HATA " + msg); }));
             }
             foreach (var ev in evs) ev.WaitOne(10000);
 
@@ -624,23 +698,35 @@ namespace NewWRLDPI
             var sysIps = new Dictionary<string, List<IPAddress>>();
             var sysRcode = new Dictionary<string, int>();
             var names = new List<string>(TargetHosts); names.Add("example.com");
+            // Adlar paralel cozulur: bozuk DNS'te 4 x 4 s art arda beklemek 30 s
+            // genel sinirini asiyordu.
+            var resEvs = new List<ManualResetEvent>();
             foreach (string host in names)
             {
-                var l = new List<IPAddress>(); int rc = 0;
-                try
+                string h = host;
+                var rev = new ManualResetEvent(false); resEvs.Add(rev);
+                ThreadPool.QueueUserWorkItem(_ => Guarded(() =>
                 {
-                    IAsyncResult ar = Dns.BeginGetHostAddresses(host, null, null);
-                    if (ar.AsyncWaitHandle.WaitOne(4000))
+                    var l = new List<IPAddress>(); int rc = 0;
+                    try
                     {
-                        foreach (var a in Dns.EndGetHostAddresses(ar))
-                            if (a.AddressFamily == AddressFamily.InterNetwork) l.Add(a);
+                        IAsyncResult ar = Dns.BeginGetHostAddresses(h, null, null);
+                        if (ar.AsyncWaitHandle.WaitOne(4000))
+                        {
+                            foreach (var a in Dns.EndGetHostAddresses(ar))
+                                if (a.AddressFamily == AddressFamily.InterNetwork) l.Add(a);
+                        }
+                        else rc = -1;
                     }
-                    else rc = -1;
-                }
-                catch (SocketException ex) { rc = ex.SocketErrorCode == SocketError.HostNotFound ? DnsMessage.RcodeNxdomain : -1; }
-                catch { rc = -1; }
-                sysIps[host] = l; sysRcode[host] = rc;
+                    catch (SocketException ex) { rc = ex.SocketErrorCode == SocketError.HostNotFound ? DnsMessage.RcodeNxdomain : -1; }
+                    catch { rc = -1; }
+                    lock (sysIps) { sysIps[h] = l; sysRcode[h] = rc; }
+                }, rev, null));
             }
+            foreach (var rev in resEvs) rev.WaitOne(4500);
+            lock (sysIps)
+                foreach (string host in names)
+                    if (!sysIps.ContainsKey(host)) { sysIps[host] = new List<IPAddress>(); sysRcode[host] = -1; }
 
             var targets = new List<DiagTarget>();
             var evs = new List<ManualResetEvent>();
