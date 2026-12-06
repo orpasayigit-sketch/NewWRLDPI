@@ -22,7 +22,7 @@ if (-not (Test-Path $csc)) { throw "csc.exe bulunamadi. .NET Framework 4.x gerek
 New-Item -ItemType Directory -Force $out | Out-Null
 
 # Test edilen kaynaklar (GUI/servis kodu dahil edilmez; Main test calistiricidadir).
-$underTest = @("PacketUtils.cs", "EngineOptions.cs", "NativeMethods.cs", "HelloTracker.cs", "DnsMessage.cs") |
+$underTest = @("PacketUtils.cs", "EngineOptions.cs", "NativeMethods.cs", "HelloTracker.cs", "DnsMessage.cs", "DnsBackup.cs", "DnsProbe.cs") |
     ForEach-Object { '"' + (Join-Path $src $_) + '"' }
 $tests = Get-ChildItem (Join-Path $root "tests\*.cs") | ForEach-Object { '"' + $_.FullName + '"' }
 

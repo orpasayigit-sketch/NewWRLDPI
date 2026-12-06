@@ -1,0 +1,237 @@
+// NewWRLDPI - DNS ayar yedegi (dns-yedek.ini)
+//
+// DNS degistirilmeden once her arayuzun mevcut DNS sunuculari kayit defterinden
+// okunup yedeklenir; geri alma bu yedekten yapilir (DHCP'ye zorlamak yerine).
+// Kayit defteri kullanilir cunku Turkce Windows'ta netsh ciktisi ayristirilamaz.
+// Serilestirme/ayristirma saf; Snapshot() kayit defterini okur.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Net.NetworkInformation;
+using System.Text;
+using Microsoft.Win32;
+
+namespace NewWRLDPI
+{
+    internal sealed class DnsIfaceBackup
+    {
+        public string Name;
+        public string Guid;
+        public string V4 = "dhcp";      // "dhcp" ya da "ip,ip"
+        public string V6 = "dhcp";
+        public string DhcpV4 = "";      // DHCP'nin verdigi sunucular (bilgi; upstream icin)
+
+        public bool V4IsDhcp { get { return IsDhcp(V4); } }
+        public bool V6IsDhcp { get { return IsDhcp(V6); } }
+        public string[] V4Servers() { return Split(V4); }
+        public string[] V6Servers() { return Split(V6); }
+        public string[] DhcpV4Servers() { return Split(DhcpV4); }
+
+        private static bool IsDhcp(string s)
+        {
+            return string.IsNullOrEmpty(s) || s.Trim().Equals("dhcp", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string[] Split(string s)
+        {
+            if (IsDhcp(s)) return new string[0];
+            var l = new List<string>();
+            foreach (string p in s.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries))
+                l.Add(p.Trim());
+            return l.ToArray();
+        }
+    }
+
+    internal sealed class DnsBackupFile
+    {
+        private const string Header = "# NewWRLDPI DNS yedegi";
+
+        public DateTime Created = DateTime.Now;
+        public string AppliedMode = "";
+        public List<DnsIfaceBackup> Interfaces = new List<DnsIfaceBackup>();
+
+        public string Serialize()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine(Header);
+            sb.AppendLine("created=" + Created.ToString("o", CultureInfo.InvariantCulture));
+            sb.AppendLine("applied_mode=" + (AppliedMode ?? ""));
+            foreach (var i in Interfaces)
+            {
+                sb.AppendLine("[iface]");
+                sb.AppendLine("name=" + (i.Name ?? ""));
+                sb.AppendLine("guid=" + (i.Guid ?? ""));
+                sb.AppendLine("v4=" + (string.IsNullOrEmpty(i.V4) ? "dhcp" : i.V4));
+                sb.AppendLine("v6=" + (string.IsNullOrEmpty(i.V6) ? "dhcp" : i.V6));
+                sb.AppendLine("dhcp_v4=" + (i.DhcpV4 ?? ""));
+            }
+            return sb.ToString();
+        }
+
+        public static DnsBackupFile Parse(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            var f = new DnsBackupFile();
+            bool seen = false;
+            DnsIfaceBackup cur = null;
+            foreach (string raw in text.Split('\n'))
+            {
+                string line = raw.TrimEnd('\r').Trim();
+                if (line.Length == 0) continue;
+                if (line == Header) { seen = true; continue; }
+                if (line[0] == '#') continue;
+                if (line == "[iface]")
+                {
+                    cur = new DnsIfaceBackup();
+                    f.Interfaces.Add(cur);
+                    seen = true;
+                    continue;
+                }
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                string k = line.Substring(0, eq).Trim().ToLowerInvariant();
+                string v = line.Substring(eq + 1).Trim();
+                if (cur == null)
+                {
+                    if (k == "created")
+                    {
+                        seen = true;
+                        DateTime dt;
+                        if (DateTime.TryParseExact(v, "o", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out dt))
+                            f.Created = dt;
+                    }
+                    else if (k == "applied_mode") { f.AppliedMode = v; seen = true; }
+                }
+                else
+                {
+                    switch (k)
+                    {
+                        case "name": cur.Name = v; break;
+                        case "guid": cur.Guid = v; break;
+                        case "v4": cur.V4 = v; break;
+                        case "v6": cur.V6 = v; break;
+                        case "dhcp_v4": cur.DhcpV4 = v; break;
+                    }
+                }
+            }
+            return seen ? f : null;
+        }
+    }
+
+    internal static class DnsBackup
+    {
+        public const string FileName = "dns-yedek.ini";
+
+        // Programin kendisinin yazdigi sunucular. Mevcut ayar tamamen bunlardan
+        // olusuyorsa "bizim" sayilir; yedek uzerine yazilmaz.
+        private static readonly HashSet<string> Ours = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "127.0.0.1", "127.0.0.2", "::1",
+            "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112",
+            "2606:4700:4700::1111"
+        };
+
+        public static bool IsOurs(IEnumerable<string> servers)
+        {
+            if (servers == null) return false;
+            bool any = false;
+            foreach (string s in servers)
+            {
+                if (string.IsNullOrEmpty(s)) continue;
+                any = true;
+                if (!Ours.Contains(s.Trim())) return false;
+            }
+            return any;
+        }
+
+        public static DnsBackupFile Load(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                return DnsBackupFile.Parse(File.ReadAllText(path, Encoding.UTF8));
+            }
+            catch { return null; }
+        }
+
+        public static void Save(DnsBackupFile f, string path)
+        {
+            File.WriteAllText(path, f.Serialize(), Encoding.UTF8);
+        }
+
+        public static void Delete(string path)
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+        }
+
+        private const string V4Key = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\";
+        private const string V6Key = @"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces\";
+
+        // Kayit defterinden statik DNS sunucularini oku; bos = DHCP.
+        public static string ReadStatic(string ifaceGuid, bool v6)
+        {
+            return ReadValue((v6 ? V6Key : V4Key) + ifaceGuid, "NameServer");
+        }
+
+        public static string ReadDhcp(string ifaceGuid, bool v6)
+        {
+            return ReadValue((v6 ? V6Key : V4Key) + ifaceGuid, "DhcpNameServer");
+        }
+
+        private static string ReadValue(string key, string name)
+        {
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(key))
+                {
+                    if (k == null) return "";
+                    object o = k.GetValue(name);
+                    string s = o == null ? "" : o.ToString().Trim();
+                    // Kayit defteri virgul ya da bosluk ayirir; biz virgul kullaniyoruz.
+                    return s.Replace(' ', ',');
+                }
+            }
+            catch { return ""; }
+        }
+
+        // Baglantisi "Up" olan, loopback/tunel olmayan tum arayuzlerin mevcut DNS ayari.
+        public static DnsBackupFile Snapshot(string appliedMode)
+        {
+            var f = new DnsBackupFile();
+            f.AppliedMode = appliedMode ?? "";
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                if (ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                var b = new DnsIfaceBackup();
+                b.Name = ni.Name;
+                b.Guid = ni.Id;
+                string v4 = ReadStatic(ni.Id, false);
+                string v6 = ReadStatic(ni.Id, true);
+                b.V4 = v4.Length == 0 ? "dhcp" : v4;
+                b.V6 = v6.Length == 0 ? "dhcp" : v6;
+                b.DhcpV4 = ReadDhcp(ni.Id, false);
+                f.Interfaces.Add(b);
+            }
+            return f;
+        }
+
+        // Yedekteki arayuzlerin mevcut (kayit defteri) v4 sunuculari — "bizim mi" denetimi icin.
+        public static List<string> CurrentV4Servers()
+        {
+            var l = new List<string>();
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                if (ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                string s = ReadStatic(ni.Id, false);
+                if (s.Length == 0) continue;
+                foreach (string p in s.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) l.Add(p.Trim());
+            }
+            return l;
+        }
+    }
+}

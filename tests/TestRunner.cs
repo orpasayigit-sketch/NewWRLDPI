@@ -84,6 +84,8 @@ namespace NewWRLDPI.Tests
             EngineOptionsTests.Register();
             HelloTrackerTests.Register();
             DnsMessageTests.Register();
+            DnsBackupTests.Register();
+            DnsProbeTests.Register();
 
             int passed = 0, failed = 0, skipped = 0;
             foreach (var t in _tests)
