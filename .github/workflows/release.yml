@@ -65,8 +65,8 @@ jobs:
 
             ### Yurt / okul / iş ağı (VPN ve dış DNS engelli)
             Eski sürümler başlarken DNS'i 1.1.1.1'e çevirdiği için böyle ağlarda interneti
-            kesiyordu. Bu sürüm DNS'i değiştirmeden önce sınar, eski ayarı `dns-yedek.ini`'ye
-            yedekler ve açılışta bozuk kalan DNS'i kendisi geri alır. **"Tanı (rapor)"**
+            kesiyordu. Bu sürüm DNS'i değiştirmeden önce sınar, eski ayarı `%ProgramData%\NewWRLDPI\dns-yedek.ini`'ye
+            yedekler, durdururken DoH'u motor kapalıyken bir daha sınar ve açılışta bozuk kalan DNS'i kendisi geri alır. **"Tanı (rapor)"**
             düğmesi (ya da `--tani`) ağın neyi engellediğini ölçüp `tani-raporu.txt` yazar;
             `ozet.engel_turu` SNI ise **"Otomatik bul"**, IP ise raporu bir issue ile paylaşın
             (rapor LAN/yurt IP adresleri içerir).

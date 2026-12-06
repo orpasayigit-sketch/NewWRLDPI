@@ -51,7 +51,7 @@ açılmıyor. Tasarım notu: `docs/superpowers/specs/2026-12-06-yurt-agi-dns-des
   `Summarize` engel türünü (DNS / SNI / IP / yok) ve öneriyi yazar; güvenlik duvarını, HTTP
   sayfası yoksa SSL denetimi sertifikasının vereninden (`fortinet`, `sophos`, `palo alto`) tanır.
 - `src/AppVersion.cs` (`1.3.0`), `app.manifest` 1.3.0.0; `DpiEngine.DriverDiagnostics` internal.
-- Testler (`test.ps1` → **120/120**): `DnsMessageTests`, `DnsBackupTests`, `DnsProbeTests`
+- Testler (`test.ps1` → **137/137**, inceleme düzeltmeleriyle): `DnsMessageTests`, `DnsBackupTests`, `DnsProbeTests`
   (STUN), `DnsPolicyTests`, `AppConfigTests`, `DohHttpTests`, `SinkholeDetectorTests`,
   `HttpProbeTests`, `NetDiagTests`. `$underTest` listesi genişletildi.
 - Dokümanlar: README "Yurt / kurum ağları" bölümü, CLI/ayar/sorun giderme tabloları;
@@ -69,7 +69,7 @@ açılmıyor. Tasarım notu: `docs/superpowers/specs/2026-12-06-yurt-agi-dns-des
 "DNS değişince internet kesildi" belirtisi bu ölçümde yeniden üretilemedi; A yine de bunu
 önler. **C (yerel DNS) bu yüzden ertelendi** (EKSIKLER D8).
 
-**Derleme:** Windows'ta `build.ps1` → TAMAM, `test.ps1` → 120/120.
+**Derleme:** Windows'ta `build.ps1` → TAMAM, `test.ps1` → 137/137.
 
 **Windows'ta / yurtta test**
 1. `build.ps1`; arayüzü yönetici olarak açın. Motor kapalıyken **Tanı (rapor)** → ~30 s →
