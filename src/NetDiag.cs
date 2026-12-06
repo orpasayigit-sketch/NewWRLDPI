@@ -141,6 +141,22 @@ namespace NewWRLDPI
                 if (fp == null && !string.IsNullOrEmpty(t.Fingerprint)) fp = t.Fingerprint;
             }
 
+            // Guvenlik duvari SSL denetimi yapiyorsa sahte sertifikanin vereni onu ele verir
+            // (FortiGate CA'si gibi) — hedef ya da DoH satirlarinda gorunur.
+            if (fp == null)
+            {
+                var pool = new StringBuilder();
+                foreach (var t in d.Targets) pool.Append(t.CertInfo ?? "").Append('\n');
+                foreach (string r in d.DohRows) pool.Append(r).Append('\n');
+                string low = pool.ToString().ToLowerInvariant();
+                if (low.IndexOf("fortinet", StringComparison.Ordinal) >= 0 || low.IndexOf("fortigate", StringComparison.Ordinal) >= 0)
+                    fp = "FortiGate (SSL denetimi sertifikası)";
+                else if (low.IndexOf("sophos", StringComparison.Ordinal) >= 0)
+                    fp = "Sophos (SSL denetimi sertifikası)";
+                else if (low.IndexOf("palo alto", StringComparison.Ordinal) >= 0)
+                    fp = "Palo Alto (SSL denetimi sertifikası)";
+            }
+
             var kinds = new List<string>();
             if (anySink) kinds.Add("DNS sinkhole");
             if (anyRst) kinds.Add("TLS RST/düşürme (SNI engeli)");
@@ -490,8 +506,13 @@ namespace NewWRLDPI
                         lock (gate) if (!dohIpsByHost.ContainsKey("discord.com") && ips.Count > 0) dohIpsByHost["discord.com"] = ips;
                     }
                     else
-                        rows[idx] = "doh[" + e.Label(ip) + "].discord.com: BAŞARISIZ " + (r != null ? "rcode " + r.Rcode : err)
-                            + (client.LastCertInfo.Length > 0 && resp == null ? " [" + client.LastCertInfo + "]" : "");
+                    {
+                        string why = r != null ? "rcode " + r.Rcode : err;
+                        // DohClient TLS hatasina sertifikayi zaten ekler; yinelemeyelim.
+                        if (resp == null && client.LastCertInfo.Length > 0 && why.IndexOf("sertifika:", StringComparison.Ordinal) < 0)
+                            why += " [" + client.LastCertInfo + "]";
+                        rows[idx] = "doh[" + e.Label(ip) + "].discord.com: BAŞARISIZ " + why;
+                    }
                     evs[idx].Set();
                 });
             }

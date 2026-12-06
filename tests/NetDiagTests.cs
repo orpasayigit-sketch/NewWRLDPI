@@ -16,6 +16,17 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("NetDiag.Summarize: TCP baglanamiyor -> IP engeli", SumIpBlock);
             TestRunner.Add("NetDiag.Summarize: hepsi acik -> engel gorunmuyor", SumOpen);
             TestRunner.Add("NetDiag.Summarize: dis UDP53 ve DoH sayilari", SumCounts);
+            TestRunner.Add("NetDiag.Summarize: DoH sertifikasinda Fortinet -> FortiGate imzasi", SumFortinetCert);
+        }
+
+        private static void SumFortinetCert()
+        {
+            var d = Base();
+            d.Targets.Add(T("discord.com", "162.159.128.233", "162.159.128.233", Sinkhole.None, ConnResult.Reset, null));
+            d.DohRows.Add("doh[dns.mullvad.net@194.242.2.2].discord.com: BAŞARISIZ TLS dogrulama [sertifika: CN=de-fra-dns-001.mullvad.net | veren: E=support@fortinet.com, CN=FG4H0FT924903548, O=Fortinet]");
+            string s = string.Join("\n", NetDiag.Summarize(d).ToArray());
+            Assert.True(s.IndexOf("FortiGate") >= 0, "imza FortiGate: " + s);
+            Assert.True(s.IndexOf("SSL denetimi") >= 0, "SSL denetimi notu: " + s);
         }
 
         private static DiagData Base()
