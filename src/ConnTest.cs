@@ -95,7 +95,20 @@ namespace NewWRLDPI
                 return ConnResult.DnsHijack;
             }
 
-            var tcp = new TcpClient();
+            string certInfo;
+            return TestIp(ip, host, timeoutMs, out detail, out certInfo);
+        }
+
+        // Verilen IP'ye TCP 443 + TLS el sikismasi (SNI = sniHost). 'certInfo':
+        // sunucunun sundugu sertifikanin ozeti (dogrulama basarisizsa engel
+        // sunucusunun imzasini gosterir; FortiGate SSL denetimi gibi). Dogrulama
+        // gevsetilmez.
+        public static ConnResult TestIp(IPAddress ip, string sniHost, int timeoutMs, out string detail, out string certInfo)
+        {
+            string ipText = ip.ToString();
+            string seen = "";
+            certInfo = "";
+            var tcp = new TcpClient(ip.AddressFamily);
             try
             {
                 IAsyncResult ar = tcp.BeginConnect(ip, 443, null, null);
@@ -109,17 +122,25 @@ namespace NewWRLDPI
                 NetworkStream ns = tcp.GetStream();
                 ns.ReadTimeout = timeoutMs;
                 ns.WriteTimeout = timeoutMs;
-                using (var ssl = new SslStream(ns, false))
+                RemoteCertificateValidationCallback cb = (s, cert, chain, errors) =>
                 {
-                    ssl.AuthenticateAsClient(host, null, SslProtocols.Tls12, false);
+                    try { if (cert != null) seen = cert.Subject + " | veren: " + cert.Issuer; } catch { }
+                    return errors == SslPolicyErrors.None;
+                };
+                using (var ssl = new SslStream(ns, false, cb))
+                {
+                    ssl.AuthenticateAsClient(sniHost, null, SslProtocols.Tls12, false);
+                    certInfo = seen;
                     detail = ipText + " - " + ssl.SslProtocol;
                     return ConnResult.Ok;
                 }
             }
             catch (Exception ex)
             {
+                certInfo = seen;
                 string msg = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
-                detail = ipText + " - TLS el sikismasi basarisiz: " + msg;
+                detail = ipText + " - TLS el sikismasi basarisiz: " + msg
+                    + (seen.Length > 0 ? " [sertifika: " + seen + "]" : "");
                 return Classify(ex);
             }
             finally

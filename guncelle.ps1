@@ -36,23 +36,27 @@ Write-Host "2/4  Derleniyor..." -ForegroundColor Cyan
 & powershell -ExecutionPolicy Bypass -File (Join-Path $root "build.ps1")
 if ($LASTEXITCODE -ne 0) { Write-Host "Derleme basarisiz." -ForegroundColor Red; exit 1 }
 
-# config.ini'de DNS/DoH acik olsun (servis basinda DoH uygulasin, yoksa DNS
-# kacirmasi Discord/Roblox'u engeller). Dosya UTF8 korunarak guncellenir.
+# config.ini'de DNS modu "auto" olsun: servis basinda DoH'a erisilebiliyorsa
+# uygular, erisilemiyorsa (yurt/kurum agi) DNS'e dokunmaz. Eski set_dns
+# anahtari kaldirilir; kullanici acikca doh_windows/local_stub sectiyse korunur.
 $cfgPath = Join-Path $root "build\config.ini"
 try {
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     if (Test-Path $cfgPath) {
         $txt = [IO.File]::ReadAllText($cfgPath)
-        if ($txt -match '(?m)^\s*set_dns\s*=') {
-            $txt = [regex]::Replace($txt, '(?m)^\s*set_dns\s*=.*$', 'set_dns=1')
+        $txt = [regex]::Replace($txt, '(?m)^\s*set_dns\s*=.*\r?\n?', '')
+        if ($txt -match '(?m)^\s*dns_mode\s*=\s*(doh_windows|local_stub)\s*$') {
+            # kullanici secimi korunur
+        } elseif ($txt -match '(?m)^\s*dns_mode\s*=') {
+            $txt = [regex]::Replace($txt, '(?m)^\s*dns_mode\s*=.*$', 'dns_mode=auto')
         } else {
-            $txt = $txt.TrimEnd() + "`r`nset_dns=1`r`n"
+            $txt = $txt.TrimEnd() + "`r`ndns_mode=auto`r`n"
         }
         [IO.File]::WriteAllText($cfgPath, $txt, $utf8)
     } else {
-        [IO.File]::WriteAllText($cfgPath, "# NewWRLDPI ayar dosyasi`r`nset_dns=1`r`n", $utf8)
+        [IO.File]::WriteAllText($cfgPath, "# NewWRLDPI ayar dosyasi`r`ndns_mode=auto`r`n", $utf8)
     }
-    Write-Host "   DNS/DoH acik (set_dns=1)."
+    Write-Host "   DNS modu: auto (erisilemiyorsa degistirilmez)."
 } catch { Write-Host "   config.ini guncellenemedi: $($_.Exception.Message)" -ForegroundColor DarkYellow }
 
 Write-Host "3/4  Servis kuruluyor (Program Files'a kopyalanir)..." -ForegroundColor Cyan
