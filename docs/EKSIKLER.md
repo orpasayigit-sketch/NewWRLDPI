@@ -1,6 +1,6 @@
 # NewWRLDPI — Eksiklik Şeması
 
-> **Son güncelleme:** 2026-12-04 · **İncelenen commit:** `852da41`
+> **Son güncelleme:** 2026-12-06 · **İncelenen commit:** `852da41` (main) · `gelistirme` dalı notları 2026-12-06
 > Bu dosya haftalık analiz görevi tarafından güncellenir; günlük ajan buradaki eksikleri `gelistirme` dalında giderir (bkz. en alttaki "Güncelleme kuralları").
 > Elle düzenleme yapacaksanız madde kimliklerini (M1, D2 …) değiştirmeyin.
 
@@ -8,16 +8,18 @@
 
 | Öncelik | Açık | Kapanan |
 |---|---|---|
-| 🔴 Yüksek | 7 | 0 |
-| 🟠 Orta | 10 | 2 |
+| 🔴 Yüksek | 9 | 0 |
+| 🟠 Orta | 12 | 2 |
 | ⚪ Düşük | 9 | 0 |
-| **Toplam** | **26** | **2** |
+| **Toplam** | **30** | **2** |
+
+"Açık" sayısı, çözümü `gelistirme` dalında bekleyen maddeleri de içerir (D1 kısmen, D2, D3, D7, U8).
 
 ## Şema
 
 ```mermaid
 flowchart LR
-    ROOT(["NewWRLDPI<br/>26 açık eksik"])
+    ROOT(["NewWRLDPI<br/>30 açık eksik"])
 
     ROOT --> MOTOR
     ROOT --> DNS
@@ -34,6 +36,7 @@ flowchart LR
         M7["M7 Gelen RST/302 süzülmüyor"]:::orta
         M8["M8 QUIC: tüm UDP 443 düşüyor"]:::dusuk
         M9["M9 Sayaç / gönderim hata yolu"]:::dusuk
+        M10["M10 Kurum ağı: SSL denetimi / UDP-IP engeli"]:::yuksek
     end
 
     subgraph DNS["DNS / DoH"]
@@ -43,6 +46,8 @@ flowchart LR
         D4["D4 Yeni ağ arayüzü kapsanmıyor"]:::orta
         D5["D5 Arka plan DNS temizliği"]:::dusuk
         D6["D6 IPv6 DNS hep Cloudflare"]:::dusuk
+        D7["D7 Yurt ağı: DNS değişince internet kesiliyor"]:::yuksek
+        D8["D8 Yerel DNS yok / süreç ölürse DNS kalır"]:::orta
     end
 
     subgraph UYG["Uygulama / servis"]
@@ -53,6 +58,7 @@ flowchart LR
         U5["U5 Servis kurulumu doğrulanmıyor"]:::orta
         U6["U6 Log dosyası / sürüm yok"]:::dusuk
         U7["U7 DPI farkındalığı, arayüz"]:::dusuk
+        U8["U8 Tanı modu / rapor"]:::orta
     end
 
     subgraph KALITE["Kalite / dağıtım"]
@@ -66,6 +72,9 @@ flowchart LR
 
     M1 -.-> D6
     M2 -.-> M3
+    D7 -.-> D8
+    D8 -.-> D1
+    U8 -.-> M10
     U1 -.-> U3
     K1 -.-> M2
 
@@ -93,17 +102,20 @@ Kesikli oklar birbirine bağlı maddeleri gösterir.
 | M7 | 🟠 Orta | Açık | Yalnızca giden paketler yakalanıyor. DPI'ın enjekte ettiği sahte RST ve HTTP 302 yönlendirmeleri süzülmüyor. | [src/EngineOptions.cs](../src/EngineOptions.cs) `BuildFilter` |
 | M8 | ⚪ Düşük | Açık | QUIC engeli UDP 443'ün tamamını düşürüyor; QUIC Initial ayrımı yapılmıyor. QUIC olmayan UDP 443 trafiği (bazı VPN'ler) de kesilir. | [src/DpiEngine.cs](../src/DpiEngine.cs) `QuicLoop` |
 | M9 | ⚪ Düşük | Açık | Segmentlerin bir kısmı gönderildikten sonra hata olursa orijinal paket de yeniden gönderiliyor. Sayaçlar iki iş parçacığından kilitsiz okunuyor; her pakette yeni tampon ayrılıyor. | [src/DpiEngine.cs](../src/DpiEngine.cs) `Loop`, `TrySplitAndSend` |
+| M10 | 🔴 Yüksek | Açık | Kurum/yurt ağı (FortiGate vb.) için doğrulanmış yöntem yok. 2026-12-06'da bir yurt ağında ölçüldü: DNS temiz, UDP çıkışı açık, ancak `discord.com` / `gateway.discord.gg` / `www.roblox.com` TLS el sıkışması SNI'ye göre RST ediliyor; güvenlik duvarı bazı DoH uçlarına kendi sertifikasıyla araya giriyor (SSL denetimi). Mevcut bölme/sahte paket yöntemlerinin bu kutuya karşı çalıştığı henüz görülmedi ("Otomatik bul" sonucu bekleniyor). UDP/IP engeli çıkan ağlar için (tünel vb.) hiç teknik yok — Aşama 2. | [src/StrategyScan.cs](../src/StrategyScan.cs), [src/NetDiag.cs](../src/NetDiag.cs) `Summarize` |
 
 ### DNS / DoH
 
 | ID | Öncelik | Durum | Eksik | Kanıt |
 |---|---|---|---|---|
-| D1 | 🔴 Yüksek | Açık | DoH, Windows 11'in `netsh dns add encryption` komutuna dayanıyor. Windows 10'da bu komut yok: DNS düz 1.1.1.1'e sabitleniyor ve kaçırılmaya devam ediyor, kullanıcıya uyarı da verilmiyor. Paket notu ise "Windows 10/11" diyor. | [src/DnsHelper.cs](../src/DnsHelper.cs) `RegisterDoh`, [paketle.ps1](../paketle.ps1) |
-| D2 | 🟠 Orta | Açık | "DNS'i geri al" önceki ayarı yedeklemeden her arayüzü DHCP'ye çeviriyor. Elle statik DNS kullanan kişinin ayarı kayboluyor. | [src/DnsHelper.cs](../src/DnsHelper.cs) `ResetDns` |
-| D3 | 🟠 Orta | Açık | Uygulama DoH'un gerçekten çalıştığını doğrulamıyor; netsh çıktısına bakmadan "ayarlandı" yazıyor. Doğrulama yalnızca `dns-doh.ps1` içinde var. | [src/DnsHelper.cs](../src/DnsHelper.cs) `SetDns` |
+| D1 | 🔴 Yüksek | Açık (kısmen gelistirme dalında) | DoH, Windows 11'in `netsh dns add encryption` komutuna dayanıyor. Windows 10'da bu komut yok: DNS düz 1.1.1.1'e sabitleniyor ve kaçırılmaya devam ediyor, kullanıcıya uyarı da verilmiyor. Paket notu ise "Windows 10/11" diyor. *Kısmen (2026-12-06, `gelistirme`): `DnsPolicy.Decide` Windows 10'da `doh_windows`/`auto` için DNS'e dokunmuyor ve günlüğe sebebini yazıyor; düz 1.1.1.1 artık sabitlenmiyor. Gerçek çözüm (`local_stub`, Windows 10'da da DoH) D8 ile birlikte.* | [src/DnsHelper.cs](../src/DnsHelper.cs) `DnsPolicy.Decide`, [paketle.ps1](../paketle.ps1) |
+| D2 | 🟠 Orta | Açık (çözüm gelistirme dalında) | "DNS'i geri al" önceki ayarı yedeklemeden her arayüzü DHCP'ye çeviriyor. Elle statik DNS kullanan kişinin ayarı kayboluyor. *Çözüm (2026-12-06, `gelistirme`): `src/DnsBackup.cs` değişiklikten önce arayüz başına kayıt defterinden (`Tcpip`/`Tcpip6` `NameServer`) `dns-yedek.ini` yazar; `ResetDns` yedekten geri yükler (statik → `validate=no` ile statik, boş → DHCP); yedek yalnızca mevcut değerler bizim değilse alınır (`IsOurs`).* | [src/DnsBackup.cs](../src/DnsBackup.cs), [src/DnsHelper.cs](../src/DnsHelper.cs) `ResetDns` |
+| D3 | 🟠 Orta | Açık (çözüm gelistirme dalında) | Uygulama DoH'un gerçekten çalıştığını doğrulamıyor; netsh çıktısına bakmadan "ayarlandı" yazıyor. Doğrulama yalnızca `dns-doh.ps1` içinde var. *Çözüm (2026-12-06, `gelistirme`): `DnsHelper.ProbeWindowsStyleDoh` değişiklikten önce çözümleyici IP'sine Windows'un kullanacağı SNI ile gerçek bir DoH sorgusu gönderir (`src/DohClient.cs`); başarısızsa DNS değiştirilmez.* | [src/DnsHelper.cs](../src/DnsHelper.cs) `Apply`, [src/DohClient.cs](../src/DohClient.cs) |
 | D4 | 🟠 Orta | Açık | DNS yalnızca başlangıç anında bağlı arayüzlere uygulanıyor. Sonradan bağlanılan Wi-Fi/ethernet servis yeniden başlayana kadar kapsam dışı. | [src/ServiceMode.cs](../src/ServiceMode.cs) `OnStart` |
-| D5 | ⚪ Düşük | Açık | Arka plan modunda DNS temizliği `ProcessExit` olayına bağlı; önerilen kapatma yolu olan Görev Yöneticisi'nde bu olay tetiklenmiyor, DoH kalıyor. `CancelKeyPress` penceresiz exe'de hiç çalışmaz. | [src/Program.cs](../src/Program.cs) `RunBackground` |
-| D6 | ⚪ Düşük | Açık | IPv6 DNS, seçilen çözümleyiciden bağımsız olarak hep Cloudflare. Quad9 ya da Google seçen kullanıcı için tutarsız. | [src/DnsHelper.cs](../src/DnsHelper.cs) `SetDns` |
+| D5 | ⚪ Düşük | Açık | Arka plan modunda DNS temizliği `ProcessExit` olayına bağlı; önerilen kapatma yolu olan Görev Yöneticisi'nde bu olay tetiklenmiyor, DoH kalıyor. `CancelKeyPress` penceresiz exe'de hiç çalışmaz. *Hafifledi (2026-12-06, `gelistirme`): her giriş noktasında `RecoverIfBroken` bozuk kalan DNS'i yedekten geri alıyor; Windows DoH ayarı bilinçli olarak kalıyor (`852da41`).* | [src/Program.cs](../src/Program.cs) `RunBackground` |
+| D6 | ⚪ Düşük | Açık | IPv6 DNS, seçilen çözümleyiciden bağımsız olarak hep Cloudflare. Quad9 ya da Google seçen kullanıcı için tutarsız. | [src/DnsHelper.cs](../src/DnsHelper.cs) `SetDohWindows` |
+| D7 | 🔴 Yüksek | Açık (çözüm gelistirme dalında) | Yurt/kurum ağında (dış DNS engelli) program başlarken DNS'i 1.1.1.1'e çevirdiği için **internet tamamen kesiliyor**; kullanıcı bunu 2026-12-06'da bildirdi. *Çözüm (2026-12-06, `gelistirme`): DNS güvenlik kapısı — `dns_mode` (`auto`/`system`/`doh_windows`/`local_stub`), değişiklikten önce DoH sondası, yedek, açılışta kurtarma, motor-önce sıralama; arayüzde "DNS:" listesi. Yurt ağında henüz sahada doğrulanmadı.* | [src/DnsHelper.cs](../src/DnsHelper.cs) `Apply`/`RecoverIfBroken`, [src/AppConfig.cs](../src/AppConfig.cs) |
+| D8 | 🟠 Orta | Açık | Yerel DNS (`local_stub`: 127.0.0.1:53 → DoH, engellenmesi zor CDN IP'leri) henüz yok; `dns_mode=local_stub` seçilse de `Decide` "DoH ucu yok" diye `system`'e düşüyor. Eklenince ayrıca: süreç Görev Yöneticisi'nden öldürülürse DNS 127.0.0.1'de kalır (açılış kurtarması var, ama program açılmadan internet yok). Tasarım: [docs/superpowers/specs/2026-12-06-yurt-agi-dns-design.md](superpowers/specs/2026-12-06-yurt-agi-dns-design.md) Bölüm C. 2026-12-06 yurt ölçümünde DNS engeli görülmediği için ertelendi. | [src/DnsHelper.cs](../src/DnsHelper.cs) `Apply` (`stubDohOk = false`), [src/DohEndpoint.cs](../src/DohEndpoint.cs) |
 
 ### Uygulama / servis
 
@@ -114,8 +126,9 @@ Kesikli oklar birbirine bağlı maddeleri gösterir.
 | U3 | 🟠 Orta | Açık | Tepsi simgesi yok. Arka plan modu yalnızca Görev Yöneticisi'nden durdurulabiliyor, çalışıp çalışmadığı görülemiyor. | [src/Program.cs](../src/Program.cs) `RunBackground` |
 | U4 | 🟠 Orta | Kapandı (2026-12-04, v1.2.0) | Hangi ayarın işe yaradığını bulan otomatik test yok. ISP profilleri neredeyse aynı (yalnızca sabit pozisyon farkı); kullanıcı deneme-yanılma yapıyor. *Kısmen (2026-12-04, `2cbfedc`): elle "Bağlantıyı test et" düğmesi eklendi (`src/ConnTest.cs`) ve Vodafone profili artık farklı; yöntemleri kendiliğinden sırayla deneyen tarama hâlâ yok.* *Çözüm (v1.2.0): "Otomatik bul" — `src/StrategyScan.cs` 20 adayı sırayla dener, ilk geçeni ayarlara uygular, `tarama-sonucu.txt` yazar.* | [src/EngineOptions.cs](../src/EngineOptions.cs) `ForProfile` |
 | U5 | 🟠 Orta | Açık | Servis kurulumu `sc` çıktısını kontrol etmeden "kuruldu ve başlatıldı" diyor. Çökme sonrası yeniden başlatma (failure) ayarı yok. | [src/ServiceMode.cs](../src/ServiceMode.cs) `ServiceControl.Install` |
-| U6 | ⚪ Düşük | Açık | Log dosyası yok (arka plan modunda hiçbir kayıt kalmıyor), exe'de sürüm bilgisi yok, güncelleme denetimi yok. Ayar okuma/yazma hataları sessizce yutuluyor. | [src/AppConfig.cs](../src/AppConfig.cs), [build.ps1](../build.ps1) |
+| U6 | ⚪ Düşük | Açık | Log dosyası yok (arka plan modunda hiçbir kayıt kalmıyor), exe'de sürüm bilgisi yok, güncelleme denetimi yok. Ayar okuma/yazma hataları sessizce yutuluyor. *Kısmen (2026-12-06, `gelistirme`): `src/AppVersion.cs` (`1.3.0`) ve `app.manifest` sürümü; Tanı raporu başlığında sürüm.* | [src/AppConfig.cs](../src/AppConfig.cs), [build.ps1](../build.ps1) |
 | U7 | ⚪ Düşük | Açık | Manifestte yüksek DPI yorumu var ama `dpiAware` öğesi yok; yerleşim sabit piksel. Motor çalışırken değiştirilen onay kutuları etkisiz ama etkin görünüyor. | [src/app.manifest](../src/app.manifest), [src/MainForm.cs](../src/MainForm.cs) |
+| U8 | 🟠 Orta | Açık (çözüm gelistirme dalında) | Ağın neyi nasıl engellediğini (DNS sinkhole mu, SNI RST mi, IP mi, UDP mi) ölçen bir araç yok; kullanıcı "açılmıyor" diyor, geliştirici tahmin ediyor. *Çözüm (2026-12-06, `gelistirme`): "Tanı (rapor)" düğmesi ve `--tani` → `tani-raporu.txt` (`src/NetDiag.cs`: sistem DNS, düz DNS + sinkhole, 8 DoH ucu, hedeflere TCP 443/HTTP 80 + engel sayfası ve SSL denetimi sertifikasından güvenlik duvarı imzası, STUN/UDP, TTL izi, motor; ÖZET + öneri). Rapor LAN/genel IP içerir.* | [src/NetDiag.cs](../src/NetDiag.cs), [src/MainForm.cs](../src/MainForm.cs) `RunDiag` |
 
 ### Kalite / dağıtım
 
@@ -143,6 +156,7 @@ Kesikli oklar birbirine bağlı maddeleri gösterir.
 | 2026-12-02 | İlk sürüm: 28 madde (7 yüksek, 12 orta, 9 düşük). |
 | 2026-12-04 | Proje sahibiyle etkileşimli oturumda, doğrudan `main`'e (`2cbfedc`, sürüm v1.1.0): **M4 kapandı**; M3, U4, K4 kısmen (satırlardaki notlar). Sebep: Vodafone'da Discord uygulamasının açılmaması. Vodafone hattında henüz doğrulanmadı. `gelistirme` dalı için not: K1 testlerinde `tests/EngineOptionsTests.cs` Vodafone sabit bölmesini `1,3` bekliyor, yeni varsayılan `2`; `BuildFakeClientHello`'nun eski 5 parametreli imzası korundu. U1/U2 `main`'e birleşti ama burada hâlâ Açık görünüyor; haftalık analiz kapatacak. |
 | 2026-12-04 | Aynı oturum, `main`, sürüm v1.2.0: v1.1.0'daki Vodafone varsayımı sahada tutmadı (Vodafone hattında servis çalışırken 5 adresin 5'i RST). **U4 kapandı** (otomatik strateji taraması). M4'e ek yöntemler: `md5`, `noack` sahte paketleri, `snimid` bölme, `split_mode` ayarı; sahte SNI artık `aaaa…` yerine geçerli görünümlü bir ad (`www.….com`). `gelistirme` dalı için not: K1 testleri sahte SNI'nin `a` ile dolduğunu varsayıyorsa güncellenmeli. Vodafone'da çalışan yöntem hâlâ bilinmiyor; tarama sonucu bekleniyor. |
+| 2026-12-06 | Proje sahibiyle etkileşimli oturum, `gelistirme` dalı (sürüm 1.3.0, henüz `main`'e birleşmedi): yurt ağında programın interneti kesmesi üzerine **D7, D8, U8, M10 eklendi**; D2, D3, D7, U8 "çözüm gelistirme dalında", D1/D5/U6 kısmen. Yurt ağında canlı ölçüm (Tanı): DNS temiz, UDP açık, Discord/Roblox TLS SNI'ye göre RST, FortiGate SSL denetimi imzası → engel türü SNI; yerel DNS (C) bu yüzden ertelendi. Yeni testler: 120 toplam (`test.ps1`). |
 | 2026-12-04 | Aynı oturum, `main`, sürüm v1.2.1: Vodafone makinesinde tarama ilk motor açılışında `WinDivertOpen` = `0x8032000A` (FWP_E_IN_USE) ile durdu; motor kapalıyken iki adres de RST (SNI engeli kesin). Kök neden bulunamadı (WinDivert kaynağında bu kodu açılış yolunda döndüren yer yok). Sağlamlaştırma: tarama artık WinDivert'i bir kez açıp stratejiyi canlı değiştiriyor (`DpiEngine.SetOptions`); açılışta geçici hatalarda yeniden deneme + `sc stop WinDivert` ile sıfırlama (`OpenWithRecovery`); hata mesajına sürücü durumu ekleniyor; çalışan GoodbyeDPI/zapret için uyarı. |
 
 ## Güncelleme kuralları

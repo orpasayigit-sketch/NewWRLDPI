@@ -38,8 +38,20 @@ KURULUM/CALISTIRMA
        - "Arka planda calistir": penceresiz, kapatana kadar.
        - "Servis olarak kur"  : her acilista otomatik baslar (ONERILEN).
 
-  NOT: "DNS'i sifrele (DoH)" secenegi acik olmali - Turkiye'de engelin buyuk
-       kismi DNS kacirmasidir ve bu secenek onu asar.
+  NOT: "DNS:" listesi "Otomatik" kalsin - Turkiye'de engelin buyuk kismi DNS
+       kacirmasidir; program once sifreli DNS'in (DoH) calistigini sinar, calisiyorsa
+       acar, calismiyorsa DNS'e DOKUNMAZ (internet kesilmez). Eski ayar dns-yedek.ini
+       dosyasina yedeklenir; "DNS'i geri al" onu geri yukler.
+
+YURT / OKUL / IS AGINDA (VPN ve dis DNS engelli)
+  1) "Tani (rapor)" dugmesine basin (motor kapaliyken, ~30 sn). Exe yaninda
+     tani-raporu.txt olusur; sonundaki OZET bolumune bakin.
+  2) ozet.engel_turu "SNI" ise: "Otomatik bul" -> "Servis olarak kur".
+     "DNS" ise: DNS listesi "Otomatik" kalsin.
+     "IP" ise: tani-raporu.txt dosyasini gelistiriciye iletin.
+  3) Program acilinca internet kesildiyse: programi yeniden acin (bozuk DNS'i
+     kendisi geri alir) ya da "DNS'i geri al" deyin.
+  Rapor LAN/yurt IP adreslerini icerir; paylasmadan once goz atin.
 
 TARAYICIDA ACILIYOR AMA UYGULAMA (Discord/Roblox) ACILMIYORSA
   (ya da "Baglantiyi test et" BASARISIZ diyorsa)

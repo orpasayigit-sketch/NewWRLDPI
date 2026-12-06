@@ -5,11 +5,94 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| D7, D2, D3, U8 (D1/D5/U6 kısmen) | Çözüldü (`dns_mode=auto` varsayılan; Tanı) | 2026-12-06 | `f991011` … `4b9394c` (sürüm 1.3.0) |
 | M2 | Çözüldü (varsayılan kapalı, `multi_segment=1`) | 2026-12-06 | M2: cok segmentli ClientHello takibi |
 | M1 | Çözüldü (varsayılan kapalı, `ipv6=1`) | 2026-12-05 | M1: IPv6 TCP islemeyi ayarla ac |
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-06 — Yurt ağı: DNS güvenlik kapısı (A), Tanı modu (B); yerel DNS (C) ertelendi
+
+Proje sahibiyle etkileşimli oturum. Sebep: üniversite yurdunda VPN ve dış DNS engelli; Windows
+DNS'i 1.1.1.1 yapılınca ya da program başlayınca **internet tamamen kesiliyor**, Discord/Roblox
+açılmıyor. Tasarım notu: `docs/superpowers/specs/2026-12-06-yurt-agi-dns-design.md`.
+
+**Ne değişti**
+- **A — DNS güvenlik kapısı** (`src/DnsHelper.cs` yeniden yazıldı): `DnsMode`
+  (`System`/`DohWindows`/`LocalStub`/`Auto`), saf `DnsPolicy.Decide` (Win11 + DoH sondası
+  sonucuna göre karar; hiçbir yol doğrulanmazsa **DNS'e dokunulmaz**). `Apply` değiştirmeden
+  önce çözümleyiciye Windows'un kullanacağı SNI ile gerçek DoH sorgusu atar
+  (`ProbeWindowsStyleDoh`); `Teardown` yalnızca stub modunda geri alır (`852da41` davranışı
+  korunur); `RecoverIfBroken` her giriş noktasında (arayüz ctor, `--background`, servis
+  `OnStart`) bozuk kalan DNS'i yedekten geri alır. `netsh set dns ... validate=no`.
+  Yeni `src/DnsBackup.cs`: arayüz başına kayıt defterinden (`Tcpip`/`Tcpip6` `NameServer`,
+  `DhcpNameServer`) `dns-yedek.ini`; `IsOurs` listesi; `ResetDns` yedekten geri yükler.
+  Yeni `src/DohClient.cs`: elle HTTP/1.1 POST `application/dns-message` üzerinden
+  `SslStream` (TLS 1.2, sertifika doğrulaması **gevşetilmez**, yalnızca tanı için kaydedilir;
+  Content-Length ve chunked gövde). `src/DnsMessage.cs`: RFC 1035 sorgu/yanıt, sınır denetimli
+  ad açma, `Truncate`/TC, EDNS boyutu.
+- `src/AppConfig.cs`: saf `FromLines`/`ToLines`; `dns_mode`, `doh_endpoints`, `stub_fallback`,
+  `stub_local_to_upstream`, `stub_cache_max`; eski `set_dns=0/1` → `system`/`auto`.
+- Giriş noktaları: `MainForm` DNS onay kutusu → "DNS:" açılır listesi; motor **önce** başlar,
+  DNS sonra `ThreadPool`'da uygulanır; `StopEngine`/kapanış → `Teardown`. `ServiceMode.OnStart`
+  kurtarma + motor + `RequestAdditionalTime(20000)` ile arka planda `Apply`; `OnStop` →
+  `Teardown`. `Program.RunBackground` aynı sıra. `guncelle.ps1` artık `set_dns=1` yerine
+  `dns_mode=auto` yazar (açık `doh_windows`/`local_stub` korunur).
+- **B — Tanı modu** (`src/NetDiag.cs`, `src/DnsProbe.cs`, `src/SinkholeDetector.cs`,
+  `src/HttpProbe.cs`, `src/DohEndpoint.cs`, `ConnTest.TestIp`): "Tanı (rapor)" düğmesi ve
+  `--tani` → `tani-raporu.txt` (exe yanı, olmazsa `%TEMP%`). Bölümler paralel, 30 s küresel
+  süre sınırı: sistem DNS (kayıt defteri, Win11 DoH, yedek, 53 dinleyeni), düz UDP 53 (yurt DNS
+  + 1.1.1.1/8.8.8.8/9.9.9.9 × 3 ad, sinkhole etiketi), 8 DoH ucu, Discord/Roblox'a gerçek IP ile
+  TCP 443 (SNI, sertifika) + HTTP 80 (engel sayfası imzası: FortiGate/Sophos/Palo Alto/Check
+  Point/Umbrella/TİB), STUN/UDP çıkışı, 6 atlama TTL izi, WinDivert durumu + çakışan araçlar.
+  `Summarize` engel türünü (DNS / SNI / IP / yok) ve öneriyi yazar; güvenlik duvarını, HTTP
+  sayfası yoksa SSL denetimi sertifikasının vereninden (`fortinet`, `sophos`, `palo alto`) tanır.
+- `src/AppVersion.cs` (`1.3.0`), `app.manifest` 1.3.0.0; `DpiEngine.DriverDiagnostics` internal.
+- Testler (`test.ps1` → **120/120**): `DnsMessageTests`, `DnsBackupTests`, `DnsProbeTests`
+  (STUN), `DnsPolicyTests`, `AppConfigTests`, `DohHttpTests`, `SinkholeDetectorTests`,
+  `HttpProbeTests`, `NetDiagTests`. `$underTest` listesi genişletildi.
+- Dokümanlar: README "Yurt / kurum ağları" bölümü, CLI/ayar/sorun giderme tabloları;
+  `paketle.ps1` OKU.txt; `release.yml` gövdesi; EKSIKLER D7/D8/U8/M10.
+
+**Yeni ayar:** `config.ini` → `dns_mode=auto` (varsayılan). `system` = dokunma;
+`doh_windows` = Win11 DoH (sınamalı); `local_stub` = bu sürümde henüz yok, "değiştirilmedi" der.
+
+**Saha ölçümü (2026-12-06, yurt ağı, geçici konsol harness'ı ile `NetDiag.Run`):** yurt DNS'i ve
+1.1.1.1/8.8.8.8 UDP 53 hepsi gerçek IP veriyor (DNS engeli **yok**); STUN açık (UDP çıkışı var);
+`discord.com`, `gateway.discord.gg`, `www.roblox.com` gerçek IP'lerine TLS el sıkışması **RST**;
+`example.com` ve `cloudflare-dns.com@104.16.248.249` TLS **OK**; `dns.mullvad.net` DoH ucunda
+`E=support@fortinet.com` imzalı sahte sertifika (FortiGate SSL denetimi). Sonuç: engel türü
+**SNI (TLS RST)**; bu, motorun bölme/sahte paket yöntemlerinin hedefi. Kullanıcının bildirdiği
+"DNS değişince internet kesildi" belirtisi bu ölçümde yeniden üretilemedi; A yine de bunu
+önler. **C (yerel DNS) bu yüzden ertelendi** (EKSIKLER D8).
+
+**Derleme:** Windows'ta `build.ps1` → TAMAM, `test.ps1` → 120/120.
+
+**Windows'ta / yurtta test**
+1. `build.ps1`; arayüzü yönetici olarak açın. Motor kapalıyken **Tanı (rapor)** → ~30 s →
+   `tani-raporu.txt`; `ÖZET` bölümünde `ozet.engel_turu` bakın.
+2. DNS listesi `Otomatik` → **Başlat**. Günlükte ya `DoH doğrulandı (…)` ya da
+   `DNS değiştirilmedi: …` olmalı; **her iki durumda** nötr bir site açılmalı.
+3. **Bağlantıyı test et** → RST ise **Otomatik bul** (1-3 dk) → `tarama-sonucu.txt`.
+   Bulunursa Discord'u tepsiden tamamen kapatıp açın; Roblox'u deneyin.
+4. **Durdur** / pencereyi kapat → internet açık kalmalı. `--reset-dns` → `dns-yedek.ini`'deki
+   eski ayar dönmeli (statik DNS'li makinede denetleyin).
+5. Arıza tatbikatı: Windows DoH uygulanmış haldeyken (`ipconfig /all` 1.1.1.1) DNS'i elle bozup
+   programı açın → `Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı`.
+6. Gönderilecekler: `tani-raporu.txt`, `tarama-sonucu.txt`, günlük metni.
+
+**Bilinen riskler / kalan iş**
+- "Otomatik bul"un FortiGate SNI RST'sine karşı çalışan bir yöntem bulup bulamayacağı
+  bilinmiyor (M10); bulamazsa Aşama 2 (ör. SNI'siz/ECH, ya da farklı yaklaşım) gerekir.
+- `local_stub` seçeneği arayüzde görünür ama bu sürümde iş yapmaz (açıkça loglanır).
+- Tanı raporu LAN/yurt/genel IP içerir; kullanıcı paylaşmadan önce bilgilendirildi (README).
+- `DohEndpoint.Default` önyükleme IP'leri zamanla değişebilir; rapor hangilerinin çalıştığını
+  gösterir, `doh_endpoints` ile değiştirilebilir.
+
+**Sıradaki madde:** yurt Tanı + tarama sonucuna göre M10 (Aşama 2) ya da D8 (yerel DNS); ardından M3.
 
 ---
 

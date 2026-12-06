@@ -55,12 +55,21 @@ jobs:
             1. Aşağıdaki `NewWRLDPI-v${{ steps.ver.outputs.version }}-win-x64.zip` dosyasını indirin ve açın.
             2. `NewWRLDPI.exe`'ye **sağ tık → Yönetici olarak çalıştır**.
             3. Sağlayıcınızı seçin ve **"Servis olarak kur"** (otomatik başlar) ya da
-               **"Arka planda çalıştır"** deyin. "DNS'i şifrele (DoH)" açık kalsın.
+               **"Arka planda çalıştır"** deyin. "DNS:" listesi `Otomatik` kalsın: program
+               şifreli DNS'in (DoH) çalıştığını önce sınar, çalışmıyorsa DNS'e dokunmaz.
 
             ### İçerik
-            - `NewWRLDPI.exe` — kontrol paneli (servis / arka plan / DNS-DoH)
+            - `NewWRLDPI.exe` — kontrol paneli (servis / arka plan / DNS-DoH / Tanı)
             - `WinDivert.dll`, `WinDivert64.sys` — imzalı sürücü (LGPL/GPL)
             - `dns-doh.ps1`, `OKU.txt`
+
+            ### Yurt / okul / iş ağı (VPN ve dış DNS engelli)
+            Eski sürümler başlarken DNS'i 1.1.1.1'e çevirdiği için böyle ağlarda interneti
+            kesiyordu. Bu sürüm DNS'i değiştirmeden önce sınar, eski ayarı `dns-yedek.ini`'ye
+            yedekler ve açılışta bozuk kalan DNS'i kendisi geri alır. **"Tanı (rapor)"**
+            düğmesi (ya da `--tani`) ağın neyi engellediğini ölçüp `tani-raporu.txt` yazar;
+            `ozet.engel_turu` SNI ise **"Otomatik bul"**, IP ise raporu bir issue ile paylaşın
+            (rapor LAN/yurt IP adresleri içerir).
 
             ### Tarayıcıda açılıyor ama uygulama açılmıyorsa (ör. Vodafone)
             1. Servis kuruluysa önce **"Servisi kaldır"**.
@@ -71,4 +80,5 @@ jobs:
 
             Teknikler: TCP ClientHello bölme (SNI / sabit / SNI ortası, ters sıra seçenekli),
             sahte paket desync (TTL / hatalı SEQ / hatalı sağlama / MD5 / ACK'siz), otomatik
-            strateji taraması, QUIC engelleme, DNS-over-HTTPS. Yönetici hakları gerekir.
+            strateji taraması, QUIC engelleme, DNS-over-HTTPS (erişim sınamalı, yedekli),
+            ağ tanısı. Yönetici hakları gerekir.

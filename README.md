@@ -69,8 +69,52 @@ Tek komutla (yönetici gerekmez, kendisi sorar):
 powershell -ExecutionPolicy Bypass -File dns-doh.ps1
 ```
 Bu, Windows 11'in yerleşik DoH desteğini açar; DNS artık Cloudflare/Google'a **şifreli** gider,
-ISP göremez. Geri almak için `dns-doh.ps1 -Reset`. (GUI'deki "DNS değiştir" seçeneği de artık
-DoH kullanır.) Ardından uygulamaları tepsiden tamamen kapatıp yeniden açın.
+ISP göremez. Geri almak için `dns-doh.ps1 -Reset`. Arayüzdeki **DNS:** listesi (`Otomatik` /
+`Değiştirme` / `Windows DoH` / `Yerel DNS (DoH)`) aynı işi program içinden yapar; `Otomatik`
+önce DoH'un gerçekten çalıştığını sınar, çalışmıyorsa DNS'e **dokunmaz** (aşağıya bakın).
+Ardından uygulamaları tepsiden tamamen kapatıp yeniden açın.
+
+## Yurt / kurum ağları (dış DNS engelli, VPN yok)
+
+Üniversite yurdu, okul ya da iş yeri ağlarında durum ISS'den farklıdır: güvenlik duvarı
+(FortiGate, Sophos vb.) dış DNS sunucularını kesebilir, VPN'i tanıyıp düşürebilir ve TLS
+bağlantılarını alan adına (SNI) bakarak sıfırlayabilir. Böyle bir ağda DNS'i elle 1.1.1.1 yapmak
+**interneti tamamen keser**; eski sürümler de başlarken bunu yaptığı için aynı sonucu veriyordu.
+
+v1.3.0'dan itibaren program **DNS'i değiştirmeden önce sınar ve asla interneti kesmez:**
+
+- **Sınama:** `Otomatik` ve `Windows DoH` modlarında önce seçili çözümleyiciye (ör. 1.1.1.1)
+  Windows'un yapacağı DoH isteğinin aynısı gönderilir. Yanıt gelmiyorsa DNS'e dokunulmaz;
+  günlükte `DNS değiştirilmedi: …` satırı görünür ve internet olduğu gibi kalır.
+- **Yedek:** DNS değiştirilecekse mevcut ayar (arayüz başına, DHCP/statik) exe yanındaki
+  `dns-yedek.ini` dosyasına yazılır. **"DNS'i geri al"** / `--reset-dns` bu yedeği geri yükler.
+- **Kurtarma:** Program açılırken (arayüz, arka plan, servis) önceki çalıştırmadan bozuk DNS
+  kaldığını görürse (bizim yazdığımız sunucular var ama ad çözülmüyor) yedeği kendiliğinden geri
+  yükler: `Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı`.
+- **Motor önce:** DNS sınaması motor başladıktan sonra yapılır; böylece DoH'un kendi TLS
+  bağlantısı da parçalamadan geçer.
+
+**Tanı:** Ağın neyi nasıl engellediğini ölçmek için arayüzde **"Tanı (rapor)"** düğmesine basın
+ya da `NewWRLDPI.exe --tani` çalıştırın (~30 s, motor kapalıyken). Exe yanına
+`tani-raporu.txt` yazılır (yazılamazsa `%TEMP%`). Rapor şunları içerir: sistem DNS ayarları,
+düz DNS (UDP 53) ile yurt DNS'i ve genel sunuculardan `example.com`/`discord.com`/
+`www.roblox.com` sonuçları ve sinkhole etiketi, 8 DoH ucunun durumu, Discord/Roblox'a gerçek IP
+ile TCP 443 (SNI) ve HTTP 80 sonucu, engel sayfası / SSL denetimi sertifikasından güvenlik duvarı
+imzası, UDP çıkışı (STUN), kısa yol izi ve motor/sürücü durumu; sonunda `ÖZET` bölümünde
+`ozet.engel_turu` ve `ozet.oneri`. Rapor **LAN/yurt/genel IP adresleri içerir**, kullanıcı adı ya
+da bilgisayar adı içermez; paylaşmadan önce göz atın.
+
+Sonuca göre:
+
+| `ozet.engel_turu` | Ne yapmalı |
+|---|---|
+| `TLS RST/düşürme (SNI engeli)` — DNS temiz, TLS el sıkışması sıfırlanıyor | ISS engeliyle aynı yol: **"Bağlantıyı test et"**, geçmiyorsa **"Otomatik bul"**, bulunan yöntemle **"Servis olarak kur"**. |
+| `DNS sinkhole` — yurt DNS'i sahte/özel IP veriyor, en az bir DoH ucu çalışıyor | DNS modunu `Otomatik` bırakın; Windows DoH çalışmıyorsa `Yerel DNS (DoH)` (bkz. aşağı). |
+| `TCP bağlanamıyor (IP engeli olabilir)` — gerçek IP'ye TCP bile bağlanmıyor | Paket bölme işe yaramaz; `tani-raporu.txt` dosyasını issue ile gönderin (Aşama 2). |
+
+> `Yerel DNS (DoH)` modu (127.0.0.1:53 → DoH) bu sürümde henüz yok: seçilse de hiçbir DoH ucu
+> sınanamadığı için `DNS değiştirilmedi` sonucu verir. Yurt ağında DNS engeli raporla
+> doğrulanırsa eklenecek.
 
 ## Nasıl çalışır?
 
@@ -106,7 +150,8 @@ powershell -ExecutionPolicy Bypass -File test.ps1
 ```
 
 `tests\` klasöründeki birim testleri (paket ayrıştırma, SNI bulma, segment bölme, sahte
-ClientHello, filtre metni ve ISP profilleri) harici bir test çerçevesi olmadan aynı `csc.exe` ile
+ClientHello, filtre metni ve ISP profilleri; DNS mesaj biçimi, DNS yedeği, STUN, DoH HTTP
+ayrıştırma, DNS modu kararı, sinkhole/engel sayfası imzaları, Tanı raporu özeti) harici bir test çerçevesi olmadan aynı `csc.exe` ile
 `build\tests\NewWRLDPI.Tests.exe` olarak derlenip çalıştırılır. Yönetici hakkı gerekmez;
 sürücü yüklenmez (yalnızca `WinDivert.dll` içindeki sağlama toplamı yardımcısı kullanılır).
 GitHub Actions derlemesi de her gönderimde bu testleri çalıştırır.
@@ -133,7 +178,8 @@ GitHub Actions derlemesi de her gönderimde bu testleri çalıştırır.
 | `--background` | Penceresiz çalışır (Görev Yöneticisi'nden sonlandırılana kadar) |
 | `--service` | Windows servisi olarak çalışır (SCM çağırır) |
 | `--install-service` / `--uninstall-service` | Servisi kurar / kaldırır |
-| `--set-dns <ip>` / `--reset-dns` | DNS sunucusunu ayarlar / otomatiğe döndürür |
+| `--set-dns <ip>` / `--reset-dns` | DNS'i Windows DoH olarak ayarlar (önce erişim sınanır, eski ayar `dns-yedek.ini`'ye yedeklenir) / yedekten ya da otomatiğe geri alır |
+| `--tani` | Ağ tanısı yapar, exe yanına `tani-raporu.txt` yazar ve özeti mesaj kutusunda gösterir (bkz. "Yurt / kurum ağları") |
 | `--help` | Yardım |
 
 Ayarlar `build\config.ini` dosyasında saklanır (profil, bölme pozisyonları, DNS tercihi).
@@ -148,6 +194,9 @@ servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI`
 | `fake_ttl` | `ttl` yöntemi için TTL (varsayılan `5`). |
 | `reverse_frag` | `1` = parçaları ters sırada gönder. Yoksa profil varsayılanı. |
 | `ipv6` | `1` = IPv6 TCP bağlantılarını da işle (deneysel, varsayılan `0`). Kapalıyken IPv6 üzerinden giden bağlantılara hiçbir teknik uygulanmaz; hattınızda IPv6 varsa ve bazı siteler hâlâ açılmıyorsa deneyin. Uzantı başlığı taşıyan IPv6 paketleri değiştirilmeden geçer. |
+| `dns_mode` | `auto` (varsayılan: Windows 11 ve DoH erişilebiliyorsa Windows DoH, değilse DNS'e dokunma), `system` (hiç değiştirme), `doh_windows` (Windows 11 DoH; erişim sınanır, yoksa değiştirilmez), `local_stub` (yerel DNS, henüz yok → değiştirilmez). Eski `set_dns=0/1` anahtarı `system`/`auto` olarak okunur. |
+| `doh_endpoints` | Boş = gömülü DoH ucu listesi (cloudflare-dns.com, dns.adguard-dns.com, dns.mullvad.net, dns.quad9.net, dns.google, doh.opendns.com, SNI'siz 1.1.1.1 / 8.8.8.8). Tanı raporu hepsini sınar. |
+| `stub_fallback`, `stub_local_to_upstream`, `stub_cache_max` | Yerel DNS (`local_stub`) ayarları; o mod gelince kullanılır (varsayılan `1`, `1`, `2000`). |
 | `multi_segment` | `1` = çok segmentli ClientHello takibi (deneysel, varsayılan `0`). Chrome/Edge'in büyük (ML-KEM'li, ~1,7 KB) ClientHello'su tek TCP segmentine sığmaz ve sunucu adı (SNI) ikinci segmentte kalabilir; kapalıyken bu durumda yalnızca sabit pozisyonda bölme yapılır, sahte paket gönderilmez. Açıkken akış kısa süre izlenir, SNI'yi taşıyan devam segmenti de SNI üzerinden bölünür ve ona da sahte paket gönderilir. Otomatik tarama bu ayarı kullanmaz. |
 
 ---
@@ -166,6 +215,9 @@ servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI`
 | **"Motor zaten çalışıyor" uyarısı** | Servis ya da arka plan süreci zaten çalışıyor. Önce onu durdurun ("Servisi kaldır" ya da Görev Yöneticisi), sonra yeniden deneyin. |
 | **Tarayıcıda açılıyor, uygulama açılmıyor** ya da **"Bağlantıyı test et" BAŞARISIZ** | Seçili yöntem o hatta işe yaramıyor. Servis kuruluysa önce **"Servisi kaldır"**, sonra **"Otomatik bul"**a basın (1-3 dk). Çalışan yöntem bulunursa ayarlara uygulanır; ardından **"Servis olarak kur"**. Hiçbiri geçmezse exe yanındaki `tarama-sonucu.txt` dosyasını bir [issue](https://github.com/orpasayigit-sketch/NewWRLDPI/issues) ile paylaşın. |
 | Bir site hâlâ açılmıyor | Profili değiştirin ya da bölme pozisyonunu deneyin (örn. `1`, `1,3`, `2`). |
+| **Program başlayınca internet tamamen kesildi** (yurt/okul/iş ağı) | Eski sürüm DNS'i sınamadan 1.1.1.1'e çevirmişti. Programı yeniden açın (açılışta bozuk DNS'i kendisi geri alır) ya da **"DNS'i geri al"** / `--reset-dns` çalıştırın. v1.3.0+ DNS'i değiştirmeden önce sınar. |
+| **Günlükte `DNS değiştirilmedi: …`** | Hata değil: ağ DoH çözümleyicisine erişimi kesiyor, program da interneti kesmemek için DNS'e dokunmadı. **"Tanı (rapor)"** ile engel türünü ölçün. |
+| **Yurt/okul ağında Discord/Roblox açılmıyor** | Önce **"Tanı (rapor)"**. `ozet.engel_turu` "SNI engeli" ise **"Otomatik bul"**; "DNS sinkhole" ise `Otomatik` modu; "IP engeli" ise raporu issue ile gönderin. Satırın sonundaki `[imza: …]` güvenlik duvarının markasıdır (ör. FortiGate). |
 
 ## Güncelleme / yeniden kurulum
 
