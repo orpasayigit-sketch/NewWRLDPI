@@ -1,0 +1,84 @@
+// NewWRLDPI - AppConfig testleri (config.ini satirlari <-> ayarlar)
+using System;
+using System.Collections.Generic;
+
+namespace NewWRLDPI.Tests
+{
+    internal static class AppConfigTests
+    {
+        public static void Register()
+        {
+            TestRunner.Add("AppConfig.FromLines: bos -> dns_mode auto", Default);
+            TestRunner.Add("AppConfig.FromLines: eski set_dns=0 -> system", LegacyOff);
+            TestRunner.Add("AppConfig.FromLines: eski set_dns=1 -> auto", LegacyOn);
+            TestRunner.Add("AppConfig.FromLines: dns_mode acik yazilmissa set_dns'i ezer", ExplicitWins);
+            TestRunner.Add("AppConfig.FromLines: stub anahtarlari", StubKeys);
+            TestRunner.Add("AppConfig.ToLines: dns_mode yazilir, set_dns yazilmaz", ToLines);
+            TestRunner.Add("AppConfig: gidis-donus", RoundTrip);
+        }
+
+        private static void Default()
+        {
+            var c = AppConfig.FromLines(new string[0]);
+            Assert.Equal((int)DnsMode.Auto, (int)c.DnsMode, "varsayilan auto");
+            Assert.True(c.StubFallback, "stub_fallback varsayilan acik");
+            Assert.True(c.StubLocalToUpstream, "stub_local_to_upstream varsayilan acik");
+            Assert.Equal("", c.DohEndpoints, "doh_endpoints bos");
+        }
+
+        private static void LegacyOff()
+        {
+            var c = AppConfig.FromLines(new[] { "set_dns=0" });
+            Assert.Equal((int)DnsMode.System, (int)c.DnsMode, "set_dns=0 -> system");
+        }
+
+        private static void LegacyOn()
+        {
+            var c = AppConfig.FromLines(new[] { "set_dns=1", "dns1=8.8.8.8" });
+            Assert.Equal((int)DnsMode.Auto, (int)c.DnsMode, "set_dns=1 -> auto");
+            Assert.Equal("8.8.8.8", c.DnsPrimary, "dns1 okunur");
+        }
+
+        private static void ExplicitWins()
+        {
+            var c = AppConfig.FromLines(new[] { "set_dns=0", "dns_mode=local_stub" });
+            Assert.Equal((int)DnsMode.LocalStub, (int)c.DnsMode, "dns_mode kazanir");
+            c = AppConfig.FromLines(new[] { "dns_mode=doh_windows", "set_dns=0" });
+            Assert.Equal((int)DnsMode.DohWindows, (int)c.DnsMode, "sira onemsiz");
+        }
+
+        private static void StubKeys()
+        {
+            var c = AppConfig.FromLines(new[] { "stub_fallback=0", "stub_local_to_upstream=false", "doh_endpoints=dns.google@8.8.8.8" });
+            Assert.False(c.StubFallback, "stub_fallback=0");
+            Assert.False(c.StubLocalToUpstream, "stub_local_to_upstream=false");
+            Assert.Equal("dns.google@8.8.8.8", c.DohEndpoints, "doh_endpoints");
+        }
+
+        private static void ToLines()
+        {
+            var c = new AppConfig();
+            c.DnsMode = DnsMode.LocalStub;
+            string all = string.Join("\n", c.ToLines().ToArray());
+            Assert.True(all.IndexOf("dns_mode=local_stub") >= 0, "dns_mode satiri");
+            Assert.True(all.IndexOf("set_dns=") < 0, "eski set_dns yazilmaz");
+            Assert.True(all.IndexOf("stub_fallback=1") >= 0, "stub_fallback satiri");
+        }
+
+        private static void RoundTrip()
+        {
+            var c = new AppConfig();
+            c.Profile = "Vodafone";
+            c.DnsMode = DnsMode.DohWindows;
+            c.DnsPrimary = "9.9.9.9";
+            c.StubFallback = false;
+            c.DohEndpoints = "a@1.2.3.4;b/x@5.6.7.8";
+            var d = AppConfig.FromLines(c.ToLines());
+            Assert.Equal("Vodafone", d.Profile, "profil");
+            Assert.Equal((int)DnsMode.DohWindows, (int)d.DnsMode, "mod");
+            Assert.Equal("9.9.9.9", d.DnsPrimary, "dns1");
+            Assert.False(d.StubFallback, "stub_fallback");
+            Assert.Equal(c.DohEndpoints, d.DohEndpoints, "doh_endpoints");
+        }
+    }
+}

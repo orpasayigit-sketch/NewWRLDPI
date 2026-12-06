@@ -33,17 +33,22 @@ namespace NewWRLDPI
 
                 var cfg = AppConfig.Load();
 
-                // DNS/DoH gerekliyse (Turkiye'de sart) servis basinda uygula.
-                if (cfg.SetDnsOnStart)
-                {
-                    try { TryEventLog(DnsHelper.SetDns(cfg.DnsPrimary, cfg.DnsSecondary), EventLogEntryType.Information); }
-                    catch (Exception dex) { TryEventLog("DNS/DoH ayarlanamadi: " + dex.Message, EventLogEntryType.Warning); }
-                }
+                // Onceki calistirmadan bozuk DNS kaldiysa duzelt.
+                try { DnsHelper.RecoverIfBroken(m => TryEventLog(m, EventLogEntryType.Warning)); } catch { }
 
                 var opt = cfg.ToEngineOptions();
                 _engine = new DpiEngine(opt);
                 _engine.Log += m => TryEventLog(m, EventLogEntryType.Information);
                 _engine.Start();
+
+                // DNS karari motor basladiktan sonra, SCM'nin 30 s sinirina
+                // takilmamak icin ayri is parcaciginda (sondalar surebilir).
+                RequestAdditionalTime(20000);
+                System.Threading.ThreadPool.QueueUserWorkItem(state =>
+                {
+                    try { DnsHelper.Apply(cfg, m => TryEventLog(m, EventLogEntryType.Information)); }
+                    catch (Exception dex) { TryEventLog("DNS ayarlanamadi: " + dex.Message, EventLogEntryType.Warning); }
+                });
             }
             catch (Exception ex)
             {
@@ -59,6 +64,8 @@ namespace NewWRLDPI
         {
             try { if (_engine != null) _engine.Stop(); } catch { }
             _engine = null;
+            // Yerel DNS stub modundaysa DNS yedekten geri yuklenir (dinleyen kalmaz).
+            try { DnsHelper.Teardown(m => TryEventLog(m, EventLogEntryType.Information)); } catch { }
             ReleaseLock();
         }
 

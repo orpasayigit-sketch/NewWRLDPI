@@ -21,8 +21,24 @@ namespace NewWRLDPI
         private ComboBox _fakeMethod;
         private ComboBox _splitMode;
         private CheckBox _reverseFrag;
-        private CheckBox _setDns;
+        private ComboBox _dnsMode;
         private ComboBox _dns;
+
+        // "DNS" listesi (ad <-> deger ayni sirada).
+        private static readonly string[] DnsModeNames =
+        {
+            "Otomatik",
+            "Değiştirme",
+            "Windows DoH",
+            "Yerel DNS (DoH)"
+        };
+        private static readonly DnsMode[] DnsModeValues =
+        {
+            DnsMode.Auto,
+            DnsMode.System,
+            DnsMode.DohWindows,
+            DnsMode.LocalStub
+        };
         private Button _btnStart, _btnStop, _btnServiceInstall, _btnServiceRemove, _btnBackground, _btnDnsReset, _btnTest, _btnScan;
 
         // Otomatik tarama durumu.
@@ -75,6 +91,11 @@ namespace NewWRLDPI
             _cfg = AppConfig.Load();
             BuildUi();
             ApplyConfigToUi();
+            // Onceki calistirmadan bozuk DNS kaldiysa (orn. surec oldurulmus) duzelt.
+            System.Threading.ThreadPool.QueueUserWorkItem(state =>
+            {
+                try { DnsHelper.RecoverIfBroken(AppendLog); } catch { }
+            });
         }
 
         private void BuildUi()
@@ -152,16 +173,16 @@ namespace NewWRLDPI
             Controls.Add(_fakeMethod);
             y += 32;
 
-            _setDns = new CheckBox
-            {
-                Left = ctlX, Top = y, Width = 160,
-                Text = "DNS'i şifrele (DoH):", Checked = true, ForeColor = Color.Gainsboro
-            };
-            Controls.Add(_setDns);
-            _dns = new ComboBox { Left = ctlX + 150, Top = y - 2, Width = 150, DropDownStyle = ComboBoxStyle.DropDownList };
+            AddLabel("DNS:", x, y + 3);
+            _dnsMode = new ComboBox { Left = ctlX, Top = y, Width = 150, DropDownStyle = ComboBoxStyle.DropDownList };
+            _dnsMode.Items.AddRange(DnsModeNames);
+            _dnsMode.SelectedIndex = 0;
+            Controls.Add(_dnsMode);
+            _dns = new ComboBox { Left = ctlX + 160, Top = y, Width = 110, DropDownStyle = ComboBoxStyle.DropDownList };
             _dns.Items.AddRange(DnsHelper.Resolvers);
             _dns.SelectedIndex = 0;
             Controls.Add(_dns);
+            AddHint("Erişilemiyorsa DNS değişmez", ctlX + 280, y + 3);
             y += 40;
 
             _btnStart = MakeButton("Başlat", ctlX, y, Color.FromArgb(46, 160, 67));
@@ -267,7 +288,8 @@ namespace NewWRLDPI
             if (_cfg.FakeMethods.HasValue) SelectMethod(_cfg.FakeMethods.Value);
             if (_cfg.ReverseFrag.HasValue) _reverseFrag.Checked = _cfg.ReverseFrag.Value;
             if (_cfg.Mode.HasValue) SelectSplitMode(_cfg.Mode.Value);
-            _setDns.Checked = _cfg.SetDnsOnStart;
+            int mi = Array.IndexOf(DnsModeValues, _cfg.DnsMode);
+            _dnsMode.SelectedIndex = mi >= 0 ? mi : 0;
             int di = Array.IndexOf(DnsHelper.Resolvers, _cfg.DnsPrimary);
             if (di >= 0) _dns.SelectedIndex = di;
         }
@@ -313,7 +335,7 @@ namespace NewWRLDPI
             if (_fakeMethod.SelectedIndex >= 0) _cfg.FakeMethods = _methodValues[_fakeMethod.SelectedIndex];
             if (_splitMode.SelectedIndex >= 0) _cfg.Mode = SplitModeValues[_splitMode.SelectedIndex];
             _cfg.ReverseFrag = _reverseFrag.Checked;
-            _cfg.SetDnsOnStart = _setDns.Checked;
+            if (_dnsMode.SelectedIndex >= 0) _cfg.DnsMode = DnsModeValues[_dnsMode.SelectedIndex];
             _cfg.DnsPrimary = _dns.Text;
             _cfg.Save();
         }
@@ -342,12 +364,6 @@ namespace NewWRLDPI
                     return;
                 }
 
-                if (_setDns.Checked)
-                {
-                    try { AppendLog(DnsHelper.SetDns(_dns.Text, "")); }
-                    catch (Exception ex) { AppendLog("DNS ayarlanamadı: " + ex.Message); }
-                }
-
                 WarnConflictingTools();
 
                 var opt = _cfg.ToEngineOptions();
@@ -360,6 +376,10 @@ namespace NewWRLDPI
                 _btnStop.Enabled = true;
                 SetStrategyControls(false);
                 UpdateStatus("çalışıyor");
+
+                // DNS, motor basladiktan SONRA: DoH sondasi da motorun ClientHello
+                // parcalamasindan gecsin (cloudflare-dns.com SNI'si sik engellenir).
+                ApplyDnsAsync();
             }
             catch (Exception ex)
             {
@@ -371,15 +391,29 @@ namespace NewWRLDPI
             }
         }
 
+        // DNS ayarini is parcaciginda uygular (sondalar birkac saniye surebilir);
+        // sonucu log'a yazar. Erisilemeyen cozumleyiciye ASLA gecilmez.
+        private void ApplyDnsAsync()
+        {
+            AppendLog("DNS denetleniyor (" + DnsModeNames[Math.Max(0, _dnsMode.SelectedIndex)] + ")...");
+            System.Threading.ThreadPool.QueueUserWorkItem(state =>
+            {
+                try { DnsHelper.Apply(_cfg, AppendLog); }
+                catch (Exception ex) { AppendLog("DNS ayarlanamadı: " + ex.Message); }
+            });
+        }
+
         private void StopEngine()
         {
-            // Motoru durdur. DNS (DoH) ayarini BILEREK geri almiyoruz: sistem
+            // Motoru durdur. Windows DoH ayarini BILEREK geri almiyoruz: sistem
             // ayari kalici olmali, yoksa pencere kapaninca DNS kacirmasi geri
             // gelip erisim yeniden engellenir. DNS'i normale dondurmek icin
-            // "DNS'i geri al" dugmesini kullanin.
+            // "DNS'i geri al" dugmesini kullanin. Yerel DNS stub modunda ise
+            // dinleyen kalmayacagi icin Teardown DNS'i yedekten geri yukler.
             try { if (_engine != null) _engine.Stop(); } catch { }
             _engine = null;
             ReleaseLock();
+            try { DnsHelper.Teardown(AppendLog); } catch { }
             if (_btnStop != null)
             {
                 _btnStart.Enabled = true;
@@ -486,11 +520,10 @@ namespace NewWRLDPI
             }
 
             SaveUiToConfig();
-            if (_setDns.Checked)
-            {
-                try { AppendLog(DnsHelper.SetDns(_dns.Text, "")); }
-                catch (Exception ex) { AppendLog("DNS ayarlanamadı: " + ex.Message); }
-            }
+            // Tarama DNS cozumlemesine dayanir; DNS karari taramadan ONCE ve
+            // es zamanli alinir (motor kapali: sonda korumasiz hatti olcer).
+            try { DnsHelper.Apply(_cfg, AppendLog); }
+            catch (Exception ex) { AppendLog("DNS ayarlanamadı: " + ex.Message); }
 
             _scanning = true;
             _scanCancel = false;

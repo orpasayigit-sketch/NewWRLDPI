@@ -97,23 +97,21 @@ namespace NewWRLDPI
             {
                 var cfg = AppConfig.Load();
 
-                // DNS/DoH gerekliyse arka plan basinda uygula.
-                if (cfg.SetDnsOnStart)
-                {
-                    try { DnsHelper.SetDns(cfg.DnsPrimary, cfg.DnsSecondary); } catch { }
-                }
+                // Onceki calistirmadan bozuk DNS kaldiysa duzelt.
+                try { DnsHelper.RecoverIfBroken(null); } catch { }
 
                 var engine = new DpiEngine(cfg.ToEngineOptions());
                 engine.Start();
 
-                // Arka plan modu: surec kapaninca motoru durdur VE DNS'i eski haline
-                // dondur (DoH kaldir). Yani arka plan = gecici koruma; kalici koruma
-                // icin "Servis olarak kur" kullanilmali (servis DNS'i geri almaz).
-                bool dnsApplied = cfg.SetDnsOnStart;
+                // DNS karari motor basladiktan sonra (sonda motorun parcalamasindan gecer).
+                try { DnsHelper.Apply(cfg, null); } catch { }
+
+                // Arka plan modu: surec kapaninca motoru durdur; yerel DNS stub
+                // modundaysa DNS'i yedekten geri yukle (Windows DoH kalici kalir).
                 System.Action cleanup = () =>
                 {
                     try { engine.Stop(); } catch { }
-                    if (dnsApplied) { try { DnsHelper.ResetDns(); } catch { } }
+                    try { DnsHelper.Teardown(null); } catch { }
                 };
                 AppDomain.CurrentDomain.ProcessExit += (s, e) => cleanup();
                 Console.CancelKeyPress += (s, e) => cleanup();
