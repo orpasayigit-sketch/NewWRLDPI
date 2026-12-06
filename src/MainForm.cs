@@ -39,7 +39,7 @@ namespace NewWRLDPI
             DnsMode.DohWindows,
             DnsMode.LocalStub
         };
-        private Button _btnStart, _btnStop, _btnServiceInstall, _btnServiceRemove, _btnBackground, _btnDnsReset, _btnTest, _btnScan;
+        private Button _btnStart, _btnStop, _btnServiceInstall, _btnServiceRemove, _btnBackground, _btnDnsReset, _btnTest, _btnScan, _btnDiag;
 
         // Otomatik tarama durumu.
         private bool _scanning;
@@ -229,7 +229,11 @@ namespace NewWRLDPI
             _btnScan.Width = 145;
             _btnScan.Click += (s, e) => RunScan();
             Controls.Add(_btnScan);
-            AddHint("Çalışan yöntemi arar", ctlX + 305, y + 9);
+
+            _btnDiag = MakeButton("Tanı (rapor)", ctlX + 300, y, Color.FromArgb(120, 100, 40));
+            _btnDiag.Width = 150;
+            _btnDiag.Click += (s, e) => RunDiag();
+            Controls.Add(_btnDiag);
             y += 44;
 
             _status = new Label
@@ -486,6 +490,41 @@ namespace NewWRLDPI
                     BeginInvoke(new Action(() => { _btnTest.Enabled = true; }));
                 }
                 catch { /* pencere test surerken kapandi */ }
+            });
+        }
+
+        // Agin neyi nasil engelledigini olcer, tani-raporu.txt yazar (NetDiag).
+        // Motor kapali olcer: rapor korumasiz hatti gostermeli.
+        private void RunDiag()
+        {
+            _btnDiag.Enabled = false;
+            _btnTest.Enabled = false;
+            if (_engine != null)
+            {
+                AppendLog("Penceredeki motor durduruluyor (tanı korumasız hattı ölçer).");
+                StopEngine();
+            }
+            string engineState;
+            InstanceLock probe = InstanceLock.TryAcquire();
+            if (probe == null) engineState = "servis / arka planda çalışıyor (kilit dolu) — rapor ONUN arkasından ölçüldü";
+            else { probe.Dispose(); engineState = "kapalı"; }
+            AppendLog("Tanı başladı (" + engineState + "). ~30 s sürer; Discord/Roblox'u bu sırada açmayın.");
+
+            System.Threading.ThreadPool.QueueUserWorkItem(state =>
+            {
+                try
+                {
+                    string winDivert;
+                    try { winDivert = DpiEngine.DriverDiagnostics(); } catch (Exception ex) { winDivert = ex.Message; }
+                    DiagData d = NetDiag.Run(AppendLog, engineState, winDivert, StrategyScan.ConflictingTools());
+                    string path = NetDiag.Save(d);
+                    foreach (string line in NetDiag.Summarize(d)) AppendLog("  " + line);
+                    AppendLog("Tanı raporu kaydedildi: " + path);
+                    AppendLog("Bu dosyayı geliştiriciye iletin (LAN/yurt IP'leri içerir; kullanıcı adı içermez).");
+                }
+                catch (Exception ex) { AppendLog("Tanı HATASI: " + ex.Message); }
+                try { BeginInvoke(new Action(() => { _btnDiag.Enabled = true; _btnTest.Enabled = true; })); }
+                catch { /* pencere kapandi */ }
             });
         }
 

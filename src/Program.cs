@@ -57,6 +57,9 @@ namespace NewWRLDPI
                     Console.WriteLine(DnsHelper.ResetDns());
                     return 0;
 
+                case "--tani":
+                    return RunDiagCli();
+
                 case "--help":
                 case "-h":
                 case "/?":
@@ -133,18 +136,52 @@ namespace NewWRLDPI
             }
         }
 
+        // Ag tanisi: tani-raporu.txt yazar, ozeti mesaj kutusunda gosterir
+        // (exe winexe oldugu icin konsol ciktisi gorunmez).
+        private static int RunDiagCli()
+        {
+            string engineState;
+            InstanceLock probe = InstanceLock.TryAcquire();
+            if (probe == null) engineState = "servis / arka planda çalışıyor (kilit dolu)";
+            else { probe.Dispose(); engineState = "kapalı"; }
+            try
+            {
+                string winDivert;
+                try { winDivert = DpiEngine.DriverDiagnostics(); } catch (Exception ex) { winDivert = ex.Message; }
+                DiagData d = NetDiag.Run(null, engineState, winDivert, StrategyScan.ConflictingTools());
+                string path = NetDiag.Save(d);
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine("Tanı raporu kaydedildi:");
+                sb.AppendLine(path);
+                sb.AppendLine();
+                foreach (string line in NetDiag.Summarize(d)) sb.AppendLine(line);
+                sb.AppendLine();
+                sb.AppendLine("Bu dosyayı geliştiriciye iletin.");
+                try { MessageBox.Show(sb.ToString(), "NewWRLDPI Tanı", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+                catch { Console.WriteLine(sb.ToString()); }
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                try { MessageBox.Show("Tanı başarısız: " + ex.Message, "NewWRLDPI Tanı", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                catch { Console.WriteLine(ex.Message); }
+                return 1;
+            }
+        }
+
         private static void PrintHelp()
         {
             string help =
-                "NewWRLDPI — DPI engel asma araci\n\n" +
+                "NewWRLDPI " + AppVersion.Current + " — DPI engel asma araci\n\n" +
                 "Kullanim:\n" +
                 "  NewWRLDPI.exe                 Grafik arayuzu acar\n" +
                 "  NewWRLDPI.exe --background    Penceresiz calisir (kapatilana kadar)\n" +
                 "  NewWRLDPI.exe --service       Windows servisi olarak calisir\n" +
                 "  NewWRLDPI.exe --install-service    Servisi Program Files'a kurar ve baslatir\n" +
                 "  NewWRLDPI.exe --uninstall-service  Servisi kaldirir\n" +
-                "  NewWRLDPI.exe --set-dns 1.1.1.1    DNS sunucusunu ayarlar\n" +
-                "  NewWRLDPI.exe --reset-dns          DNS'i otomatige dondurur\n\n" +
+                "  NewWRLDPI.exe --set-dns 1.1.1.1    DNS'i Windows DoH olarak ayarlar (erisilebiliyorsa)\n" +
+                "  NewWRLDPI.exe --reset-dns          DNS'i yedekten / otomatige geri alir\n" +
+                "  NewWRLDPI.exe --tani               Ag tanisi yapar, tani-raporu.txt yazar\n\n" +
                 "Not: Yonetici haklari gereklidir.";
             try { MessageBox.Show(help, "Yardim", MessageBoxButtons.OK, MessageBoxIcon.Information); }
             catch { Console.WriteLine(help); }

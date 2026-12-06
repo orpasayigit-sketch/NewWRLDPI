@@ -91,6 +91,7 @@ namespace NewWRLDPI.Tests
             DohHttpTests.Register();
             SinkholeDetectorTests.Register();
             HttpProbeTests.Register();
+            NetDiagTests.Register();
 
             int passed = 0, failed = 0, skipped = 0;
             foreach (var t in _tests)

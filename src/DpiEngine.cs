@@ -470,7 +470,7 @@ namespace NewWRLDPI
         }
 
         // Hata mesajina eklenen kisa surucu durumu (uzaktan teshis icin).
-        private static string DriverDiagnostics()
+        internal static string DriverDiagnostics()
         {
             var sb = new System.Text.StringBuilder();
             foreach (string args in new string[] { "query WinDivert", "qc WinDivert" })
