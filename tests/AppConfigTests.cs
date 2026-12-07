@@ -16,6 +16,19 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("AppConfig.ToLines: dns_mode yazilir, set_dns yazilmaz", ToLines);
             TestRunner.Add("AppConfig: gidis-donus", RoundTrip);
             TestRunner.Add("AppConfig: ipv6 / multi_segment okunur, yazilir, motora gecer (M1/M2 geri gelmesin)", Ipv6MultiSegmentRoundTrip);
+            TestRunner.Add("AppConfig: roblox_relay okunur/yazilir, varsayilan kapali", RobloxRelayFlag);
+        }
+
+        private static void RobloxRelayFlag()
+        {
+            var d = AppConfig.FromLines(new string[0]);
+            Assert.False(d.RobloxRelay, "varsayilan kapali");
+            var c = AppConfig.FromLines(new[] { "roblox_relay=1" });
+            Assert.True(c.RobloxRelay, "roblox_relay=1 okunur");
+            string all = string.Join("\n", c.ToLines().ToArray());
+            Assert.True(all.IndexOf("roblox_relay=1") >= 0, "yazilir: " + all);
+            var e = AppConfig.FromLines(c.ToLines());
+            Assert.True(e.RobloxRelay, "gidis-donus");
         }
 
         private static void Ipv6MultiSegmentRoundTrip()

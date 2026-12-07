@@ -3,6 +3,6 @@ namespace NewWRLDPI
 {
     internal static class AppVersion
     {
-        public const string Current = "1.3.0";
+        public const string Current = "1.4.0";
     }
 }

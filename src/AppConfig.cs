@@ -33,6 +33,9 @@ namespace NewWRLDPI
         public bool StubLocalToUpstream = true;   // yerel adlari (tek etiket, .local) yurt DNS'ine sor
         public int StubCacheMax = 2000;
 
+        // Roblox erisimi (deneysel): yerel TLS relay + hosts yonlendirme (M11). Varsayilan kapali.
+        public bool RobloxRelay = false;
+
         private static string Path
         {
             get { return System.IO.Path.Combine(AppContextDir(), "config.ini"); }
@@ -94,6 +97,7 @@ namespace NewWRLDPI
             if (map.TryGetValue("stub_fallback", out s)) c.StubFallback = Flag(s);
             if (map.TryGetValue("stub_local_to_upstream", out s)) c.StubLocalToUpstream = Flag(s);
             if (map.TryGetValue("stub_cache_max", out s)) { int v; if (int.TryParse(s, out v) && v > 0) c.StubCacheMax = v; }
+            if (map.TryGetValue("roblox_relay", out s)) c.RobloxRelay = Flag(s);
             return c;
         }
 
@@ -117,7 +121,9 @@ namespace NewWRLDPI
                 "doh_endpoints=" + (DohEndpoints ?? ""),
                 "stub_fallback=" + (StubFallback ? "1" : "0"),
                 "stub_local_to_upstream=" + (StubLocalToUpstream ? "1" : "0"),
-                "stub_cache_max=" + StubCacheMax
+                "stub_cache_max=" + StubCacheMax,
+                "# roblox_relay: Roblox erisimi (deneysel) - yerel TLS relay + hosts yonlendirme",
+                "roblox_relay=" + (RobloxRelay ? "1" : "0")
             };
             // Yalnizca acikca secildiyse yaz; yoksa profil varsayilani gecerli kalir.
             if (FakeMethods.HasValue)

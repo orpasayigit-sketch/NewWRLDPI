@@ -106,13 +106,27 @@ namespace NewWRLDPI
                 var engine = new DpiEngine(cfg.ToEngineOptions());
                 engine.Start();
 
+                // Roblox erisimi (deneysel): relay 127.0.0.1:443 + hosts yonlendirme.
+                RobloxRelayHost relayHost = null;
+                if (cfg.RobloxRelay)
+                {
+                    relayHost = new RobloxRelayHost(null);
+                    relayHost.Start();
+                }
+                else
+                {
+                    RobloxRelayHost.RecoverIfBroken(null);
+                }
+
                 // DNS karari motor basladiktan sonra (sonda motorun parcalamasindan gecer).
                 try { DnsHelper.Apply(cfg, null); } catch { }
 
                 // Arka plan modu: surec kapaninca motoru durdur; yerel DNS stub
                 // modundaysa DNS'i yedekten geri yukle (Windows DoH kalici kalir).
+                RobloxRelayHost relayRef = relayHost;
                 System.Action cleanup = () =>
                 {
+                    try { if (relayRef != null) relayRef.Stop(); } catch { }
                     try { engine.Stop(); } catch { }
                     try { DnsHelper.Teardown(null); } catch { }
                 };

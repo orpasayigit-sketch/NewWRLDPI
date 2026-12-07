@@ -1,0 +1,98 @@
+// NewWRLDPI - Roblox erisimi koordinatoru (M11)
+//
+// Kök CA + yerel TLS relay (127.0.0.1:443) + hosts yonlendirmeyi tek yerde baglar.
+// Mantik test edilmis parcalarda (CertAuthority, TlsRelay, HostsFile); bu sinif ince
+// tutkaldir (yonetici + 443 portu + ag gerektirir, birim testi edilmez).
+//
+// Sira onemli: once relay'i baglat (443), YALNIZCA basarili olursa hosts'u uygula.
+// Boylece 443 baglanamazsa (yonetici yok / port dolu) hosts yazilmaz ve Roblox adlari
+// olu bir 127.0.0.1'e dusmez.
+using System;
+
+namespace NewWRLDPI
+{
+    internal sealed class RobloxRelayHost
+    {
+        private readonly Action<string> _log;
+        private CertAuthority _ca;
+        private TlsRelay _relay;
+        private bool _hostsApplied;
+
+        public const int RelayPort = 443;
+        public bool Running { get; private set; }
+
+        public RobloxRelayHost(Action<string> log)
+        {
+            _log = log ?? delegate { };
+        }
+
+        public void Start()
+        {
+            if (Running) return;
+            try
+            {
+                _ca = new CertAuthority();
+                _ca.EnsureRoot();
+            }
+            catch (Exception ex)
+            {
+                _log("Roblox: yerel kök sertifika hazırlanamadı: " + ex.Message + " (yönetici gerekli).");
+                return;
+            }
+
+            _relay = new TlsRelay(_ca, _log);
+            try { _relay.Start(RelayPort); }
+            catch (Exception ex)
+            {
+                _log("Roblox: relay 127.0.0.1:" + RelayPort + " açılamadı: " + ex.Message +
+                     " (yönetici gerekli; 443 portu başka programda olmamalı). Yönlendirme uygulanmadı.");
+                try { _relay.Stop(); } catch { }
+                _relay = null;
+                return;
+            }
+
+            try
+            {
+                HostsFile.ApplyDefault();
+                _hostsApplied = true;
+            }
+            catch (Exception ex)
+            {
+                _log("Roblox: hosts dosyası yazılamadı: " + ex.Message + " (yönetici gerekli). Relay durduruluyor.");
+                try { _relay.Stop(); } catch { }
+                _relay = null;
+                return;
+            }
+
+            Running = true;
+            _log("Roblox erişimi açık: relay 127.0.0.1:" + RelayPort + ", hosts yönlendirme etkin (" +
+                 HostsFile.DefaultHosts.Length + " ad).");
+        }
+
+        public void Stop()
+        {
+            // Önce hosts'u kaldır: relay durduktan sonra adlar olu 127.0.0.1'e dusmesin.
+            try { if (_hostsApplied) { HostsFile.RemoveDefault(); _hostsApplied = false; } }
+            catch (Exception ex) { _log("Roblox: hosts kaldırılamadı: " + ex.Message); }
+            try { if (_relay != null) _relay.Stop(); } catch { }
+            _relay = null;
+            if (Running) _log("Roblox erişimi kapandı: hosts yönlendirme kaldırıldı, relay durdu.");
+            Running = false;
+        }
+
+        // Acilista bozuk kalinti temizligi: relay calismiyorken hosts blogu duruyorsa
+        // (onceki calismadan kaldi) Roblox adlari olu 127.0.0.1'e duser -> blogu kaldir.
+        public static void RecoverIfBroken(Action<string> log)
+        {
+            try
+            {
+                if (HostsFile.IsAppliedDefault())
+                {
+                    HostsFile.RemoveDefault();
+                    if (log != null) log("Önceki çalışmadan kalan Roblox hosts yönlendirmesi temizlendi.");
+                }
+            }
+            catch { }
+        }
+    }
+}
