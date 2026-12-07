@@ -121,7 +121,9 @@ açılmıyor. Tasarım notu: `docs/superpowers/specs/2026-12-06-yurt-agi-dns-des
 - `DohEndpoint.Default` önyükleme IP'leri zamanla değişebilir; rapor hangilerinin çalıştığını
   gösterir, `doh_endpoints` ile değiştirilebilir.
 
-**Sıradaki madde:** yurt Tanı + tarama sonucuna göre M10 (Aşama 2) ya da D8 (yerel DNS); ardından M3.
+**Saha sonucu (2026-12-07, kullanıcı, yurt, test derlemesi dcecc97):** Tanı 1 s'de bitti; DNS temiz, 12 DoH ucunun 9'u çalışıyor (mullvad FortiGate CA ile MITM, quad9 HTTP 505), UDP açık, üç hedefte SNI RST, imza FortiGate. "Otomatik bul" 20/20 KALDI: bölme ve geçersiz sahte → RST, geçerli sahte (MD5, TTL 2–10) → TLS-HATA → proxy tipi denetim (M10 güncellendi). Motor açıkken DoH sondası başarısız (sahte paket proxy'ye gerçek veri gibi gitti) → `DNS değiştirilmedi` (internet kesilmedi); motor kapalıyken (tarama öncesi) DoH doğrulandı ve uygulandı. DNS güvenlik kapısı sahada beklendiği gibi çalıştı (D7).
+
+**Sıradaki madde:** M10 Aşama 2 tasarımı (TLS kayıt düzeyinde ClientHello bölme; sonda için motorun atlayacağı port aralığı); ardından M3.
 
 ---
 
