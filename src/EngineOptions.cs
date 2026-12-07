@@ -106,12 +106,16 @@ namespace NewWRLDPI
             string filter = "outbound and " + ipPart + " and tcp and tcp.PayloadLength > 0 and " + portPart;
             if (ExcludeRelayTraffic)
             {
-                // ip.DstAddr karsilastirmasi (loopback keyword'une guvenmeden) IPv4 icin gecerli.
-                // 127/8: relay sunucu tarafi (loopback). 128.116/16: relay'in Roblox cikisi.
-                // 104.16.248.249: relay'in IP cozumleme DoH ucu (TlsRelay.ResolveDoh) -> bolunmesin
-                // ki cozumleme hizli ve dogru olsun; yoksa her ad icin 4 sn DoH-hatasi + UDP yedegi.
-                filter += " and not (ip.DstAddr >= 127.0.0.0 and ip.DstAddr <= 127.255.255.255)"
-                       +  " and not (ip.DstAddr >= 128.116.0.0 and ip.DstAddr <= 128.116.255.255)"
+                // Relay'in KENDI giden trafigini filtreden cikar. ONEMLI: WinDivert 2.x filtre dili
+                // "not (ip.DstAddr >= A and ip.DstAddr <= B)" ve CIDR ("A/8") bicimlerini REDDEDER
+                // (WinDivertHelperCompileFilter ile dogrulandi: hata 87 -> motor hic acilmaz). Araligi
+                // DIŞLAMAK icin De Morgan esdegeri tek-parantez bicimi derlenir:
+                //   not (x >= A and x <= B)  ==  (x < A or x > B)
+                // 127/8: relay sunucu tarafi (loopback). 128.116/16: relay'in Roblox cikisi (SniTools
+                // araligiyla ayni). 104.16.248.249: relay'in DoH cozumleme ucu (TlsRelay.ResolveDoh) ->
+                // bolunmesin ki cozumleme hizli/dogru olsun; yoksa her ad icin 4 sn DoH-hatasi + UDP yedegi.
+                filter += " and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255)"
+                       +  " and (ip.DstAddr < 128.116.0.0 or ip.DstAddr > 128.116.255.255)"
                        +  " and ip.DstAddr != 104.16.248.249";
             }
             return filter;
