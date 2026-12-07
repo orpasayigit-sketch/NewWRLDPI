@@ -96,7 +96,9 @@ namespace NewWRLDPI
                     }
                     catch { }
                 }
-                InstallRoot(_root);
+                // Yonetici degilsek (ya da depo erisilemezse) kurulum basarisiz olabilir;
+                // relay yine de calisir (uretimde servis/yonetici kurar).
+                try { InstallRoot(_root); } catch { }
                 return _root;
             }
         }
@@ -109,7 +111,12 @@ namespace NewWRLDPI
                 X509Certificate2 c;
                 if (_leaves.TryGetValue(host, out c)) return c;
                 var root = EnsureRoot();
-                c = MakeLeaf(root, host);
+                var ephemeral = MakeLeaf(root, host);
+                // SslStream (sunucu) ozel anahtara SChannel uzerinden erisir; gecici bellek
+                // (CNG ephemeral) anahtari kabul edilmez ("kimlik belgesi yok"). PFX'e aktarip
+                // kalici anahtar kabina geri alinca kullanilabilir olur.
+                c = new X509Certificate2(ephemeral.Export(X509ContentType.Pfx), (string)null,
+                    X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet);
                 _leaves[host] = c;
                 return c;
             }

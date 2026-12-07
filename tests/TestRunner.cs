@@ -94,6 +94,7 @@ namespace NewWRLDPI.Tests
             NetDiagTests.Register();
             SniToolsTests.Register();
             CertAuthorityTests.Register();
+            TlsRelayTests.Register();
 
             int passed = 0, failed = 0, skipped = 0;
             foreach (var t in _tests)
