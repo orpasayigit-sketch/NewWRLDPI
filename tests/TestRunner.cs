@@ -96,6 +96,8 @@ namespace NewWRLDPI.Tests
             CertAuthorityTests.Register();
             TlsRelayTests.Register();
             HostsFileTests.Register();
+            HostRewriterTests.Register();
+            RelayRouteTests.Register();
 
             int passed = 0, failed = 0, skipped = 0;
             foreach (var t in _tests)

@@ -147,8 +147,15 @@ namespace NewWRLDPI
                 string sni = SniTools.ParseClientHelloSni(hello, hello.Length);
                 if (string.IsNullOrEmpty(sni)) { _log("relay: SNI okunamadı, bağlantı kapatıldı."); client.Close(); return; }
 
-                IPAddress target = ResolveClean(sni);
-                if (target == null) { _log("relay: " + sni + " çözümlenemedi."); client.Close(); return; }
+                // CDN onundeki (Akamai/CloudFront) adlar icin: giden baglantiyi Roblox'un kendi
+                // edge'ine cevir (sahte-SNI orada calisir) ve istemci->sunucu yonunde Host basligini
+                // edge adiyla yeniden yaz; yoksa edge orijinal Host icin 404 doner.
+                string outHost;
+                bool rewriteHost = RelayRoute.TryAlias(sni, out outHost);
+
+                IPAddress target = ResolveClean(outHost);
+                if (target == null) { _log("relay: " + outHost + " çözümlenemedi."); client.Close(); return; }
+                if (rewriteHost) _log("relay: " + sni + " -> " + outHost + " (CDN takma ad, Host yeniden yazılıyor).");
 
                 // Istemci tarafi: ClientHello'yu geri oynat, SNI'ye gore yaprak sertifikayla sunucu ol.
                 var replay = new PrefixStream(hello, raw);
@@ -176,7 +183,7 @@ namespace NewWRLDPI
                     certOk = RelayPolicy.AcceptsServerCert(chainTrusted, issuer);
                     return certOk;
                 });
-                string fakeSni = SniTools.FakeSni(sni);
+                string fakeSni = SniTools.FakeSni(outHost);
                 try { serverTls.AuthenticateAsClient(fakeSni, null, SslProtocols.Tls12, false); }
                 catch (Exception ex)
                 {
@@ -188,9 +195,10 @@ namespace NewWRLDPI
                     Close(client, outTcp); return;
                 }
 
-                // Iki yonlu aktarim.
-                var t1 = new Thread(() => Pump(clientTls, serverTls)); t1.IsBackground = true;
-                var t2 = new Thread(() => Pump(serverTls, clientTls)); t2.IsBackground = true;
+                // Iki yonlu aktarim. Istemci->sunucu yonunde (yalnizca) Host yeniden yazilabilir.
+                HostRewriter rw = rewriteHost ? new HostRewriter(sni, outHost) : null;
+                var t1 = new Thread(() => Pump(clientTls, serverTls, rw)); t1.IsBackground = true;
+                var t2 = new Thread(() => Pump(serverTls, clientTls, null)); t2.IsBackground = true;
                 t1.Start(); t2.Start();
                 t1.Join(); t2.Join();
             }
@@ -198,13 +206,31 @@ namespace NewWRLDPI
             finally { Close(client, outTcp); }
         }
 
-        private static void Pump(Stream from, Stream to)
+        // rw != null ise istemci->sunucu baytlari akis halinde yeniden yazilir (Host basligi).
+        private static void Pump(Stream from, Stream to, HostRewriter rw)
         {
             try
             {
                 byte[] buf = new byte[32768];
                 int n;
-                while ((n = from.Read(buf, 0, buf.Length)) > 0) { to.Write(buf, 0, n); to.Flush(); }
+                while ((n = from.Read(buf, 0, buf.Length)) > 0)
+                {
+                    if (rw == null)
+                    {
+                        to.Write(buf, 0, n);
+                    }
+                    else
+                    {
+                        byte[] outb = rw.Process(buf, n);
+                        if (outb.Length > 0) to.Write(outb, 0, outb.Length);
+                    }
+                    to.Flush();
+                }
+                if (rw != null)
+                {
+                    byte[] tail = rw.Flush();
+                    if (tail.Length > 0) { to.Write(tail, 0, tail.Length); to.Flush(); }
+                }
             }
             catch { }
             try { to.Dispose(); } catch { }
