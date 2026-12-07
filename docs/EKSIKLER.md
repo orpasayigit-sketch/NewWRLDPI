@@ -1,6 +1,6 @@
 # NewWRLDPI — Eksiklik Şeması
 
-> **Son güncelleme:** 2026-12-06 · **İncelenen commit:** `852da41` (main) · `gelistirme` dalı notları 2026-12-06
+> **Son güncelleme:** 2026-12-07 · **İncelenen commit:** `852da41` (main) · `gelistirme` dalı notları 2026-12-07 (M11 Roblox relay, v1.4.0)
 > Bu dosya haftalık analiz görevi tarafından güncellenir; günlük ajan buradaki eksikleri `gelistirme` dalında giderir (bkz. en alttaki "Güncelleme kuralları").
 > Elle düzenleme yapacaksanız madde kimliklerini (M1, D2 …) değiştirmeyin.
 
@@ -8,18 +8,18 @@
 
 | Öncelik | Açık | Kapanan |
 |---|---|---|
-| 🔴 Yüksek | 9 | 0 |
+| 🔴 Yüksek | 10 | 0 |
 | 🟠 Orta | 12 | 2 |
 | ⚪ Düşük | 9 | 0 |
-| **Toplam** | **30** | **2** |
+| **Toplam** | **31** | **2** |
 
-"Açık" sayısı, çözümü `gelistirme` dalında bekleyen maddeleri de içerir (D1 kısmen, D2, D3, D7, U8).
+"Açık" sayısı, çözümü `gelistirme` dalında bekleyen maddeleri de içerir (D1 kısmen, D2, D3, D7, U8, M11).
 
 ## Şema
 
 ```mermaid
 flowchart LR
-    ROOT(["NewWRLDPI<br/>30 açık eksik"])
+    ROOT(["NewWRLDPI<br/>31 açık eksik"])
 
     ROOT --> MOTOR
     ROOT --> DNS
@@ -37,6 +37,7 @@ flowchart LR
         M8["M8 QUIC: tüm UDP 443 düşüyor"]:::dusuk
         M9["M9 Sayaç / gönderim hata yolu"]:::dusuk
         M10["M10 Kurum ağı: SSL denetimi / UDP-IP engeli"]:::yuksek
+        M11["M11 Roblox yerel TLS relay (sahte SNI + Host)"]:::yuksek
     end
 
     subgraph DNS["DNS / DoH"]
@@ -75,6 +76,7 @@ flowchart LR
     D7 -.-> D8
     D8 -.-> D1
     U8 -.-> M10
+    M10 -.-> M11
     U1 -.-> U3
     K1 -.-> M2
 
@@ -102,7 +104,8 @@ Kesikli oklar birbirine bağlı maddeleri gösterir.
 | M7 | 🟠 Orta | Açık | Yalnızca giden paketler yakalanıyor. DPI'ın enjekte ettiği sahte RST ve HTTP 302 yönlendirmeleri süzülmüyor. | [src/EngineOptions.cs](../src/EngineOptions.cs) `BuildFilter` |
 | M8 | ⚪ Düşük | Açık | QUIC engeli UDP 443'ün tamamını düşürüyor; QUIC Initial ayrımı yapılmıyor. QUIC olmayan UDP 443 trafiği (bazı VPN'ler) de kesilir. | [src/DpiEngine.cs](../src/DpiEngine.cs) `QuicLoop` |
 | M9 | ⚪ Düşük | Açık | Segmentlerin bir kısmı gönderildikten sonra hata olursa orijinal paket de yeniden gönderiliyor. Sayaçlar iki iş parçacığından kilitsiz okunuyor; her pakette yeni tampon ayrılıyor. | [src/DpiEngine.cs](../src/DpiEngine.cs) `Loop`, `TrySplitAndSend` |
-| M10 | 🔴 Yüksek | Açık | Kurum/yurt ağı (FortiGate vb.) için doğrulanmış yöntem yok. 2026-12-06'da bir yurt ağında ölçüldü: DNS temiz, UDP çıkışı açık, ancak `discord.com` / `gateway.discord.gg` / `www.roblox.com` TLS el sıkışması SNI'ye göre RST ediliyor; güvenlik duvarı bazı DoH uçlarına kendi sertifikasıyla araya giriyor (SSL denetimi). **Saha sonucu 2026-12-07 (kullanıcı, yurt):** "Otomatik bul" 20 yöntemin hiçbirini geçiremedi. Bölme ve sahte SEQ/sağlama/ACK'siz → RST; sahte MD5 ve sahte TTL (2–10) → TLS-HATA (sahte veri gerçek veri gibi tüketildi, TTL=2'de bile). Bu, güvenlik duvarının TCP akışını kendisi sonlandıran **proxy tipi** denetim yaptığını gösterir: paket düzeyi hiçbir hile işe yaramaz. Motor açıkken programın kendi DoH sondası da bozuldu (sahte paketler proxy'ye gerçek veri gibi gitti). Aday yollar: TLS kayıt (record) düzeyinde ClientHello bölme (seq ofseti takibi gerekir), ECH, tünel. UDP/IP engeli çıkan ağlar için (tünel vb.) hiç teknik yok — Aşama 2. | [src/StrategyScan.cs](../src/StrategyScan.cs), [src/NetDiag.cs](../src/NetDiag.cs) `Summarize` |
+| M10 | 🔴 Yüksek | Açık | Kurum/yurt ağı (FortiGate vb.) için doğrulanmış yöntem yok. 2026-12-06'da bir yurt ağında ölçüldü: DNS temiz, UDP çıkışı açık, ancak `discord.com` / `gateway.discord.gg` / `www.roblox.com` TLS el sıkışması SNI'ye göre RST ediliyor; güvenlik duvarı bazı DoH uçlarına kendi sertifikasıyla araya giriyor (SSL denetimi). **Saha sonucu 2026-12-07 (kullanıcı, yurt):** "Otomatik bul" 20 yöntemin hiçbirini geçiremedi. Bölme ve sahte SEQ/sağlama/ACK'siz → RST; sahte MD5 ve sahte TTL (2–10) → TLS-HATA (sahte veri gerçek veri gibi tüketildi, TTL=2'de bile). Bu, güvenlik duvarının TCP akışını kendisi sonlandıran **proxy tipi** denetim yaptığını gösterir: paket düzeyi hiçbir hile işe yaramaz. Motor açıkken programın kendi DoH sondası da bozuldu (sahte paketler proxy'ye gerçek veri gibi gitti). Aday yollar: TLS kayıt (record) düzeyinde ClientHello bölme (seq ofseti takibi gerekir), ECH, tünel. UDP/IP engeli çıkan ağlar için (tünel vb.) hiç teknik yok — Aşama 2. **Roblox için çözüm M11'de (yerel TLS relay, `gelistirme`).** | [src/StrategyScan.cs](../src/StrategyScan.cs), [src/NetDiag.cs](../src/NetDiag.cs) `Summarize` |
+| M11 | 🔴 Yüksek | Açık (çözüm gelistirme dalında, saha testi bekliyor) | Proxy tipi FortiGate'i SNI düzeyinde aşmak için yerel TLS relay. 2026-12-07'de sahada kanıtlandı: Roblox IP'lerine **sahte SNI** ile bağlanınca güvenlik duvarı geçiriyor, sunucu içeriği **Host başlığına** göre veriyor (`www.roblox.com` → 200 OK). *Çözüm (2026-12-07, `gelistirme`, v1.4.0): `roblox_relay=1` ile yerel kök CA (`CertAuthority`) + TLS relay 127.0.0.1:443 (`TlsRelay`: istemci TLS'ini karşıla, sahte SNI ile çık, gerçek sertifikayı doğrula) + hosts yönlendirme (`HostsFile`; WinDivert değil — güvenlik) + bağlama (`RobloxRelayHost` fail-safe). Web sitesi muhtemelen açılır; oyun istemcisinin (Roblox Player) sertifika sabitlemesi belirsiz, sahada test edilecek (kullanıcı onayladı). Discord ECH gerektirir, kapsamda değil (kullanıcı "olmasa da olur" dedi).* | [src/TlsRelay.cs](../src/TlsRelay.cs), [src/CertAuthority.cs](../src/CertAuthority.cs), [src/HostsFile.cs](../src/HostsFile.cs), [src/RobloxRelayHost.cs](../src/RobloxRelayHost.cs) |
 
 ### DNS / DoH
 
@@ -157,6 +160,7 @@ Kesikli oklar birbirine bağlı maddeleri gösterir.
 | 2026-12-04 | Proje sahibiyle etkileşimli oturumda, doğrudan `main`'e (`2cbfedc`, sürüm v1.1.0): **M4 kapandı**; M3, U4, K4 kısmen (satırlardaki notlar). Sebep: Vodafone'da Discord uygulamasının açılmaması. Vodafone hattında henüz doğrulanmadı. `gelistirme` dalı için not: K1 testlerinde `tests/EngineOptionsTests.cs` Vodafone sabit bölmesini `1,3` bekliyor, yeni varsayılan `2`; `BuildFakeClientHello`'nun eski 5 parametreli imzası korundu. U1/U2 `main`'e birleşti ama burada hâlâ Açık görünüyor; haftalık analiz kapatacak. |
 | 2026-12-04 | Aynı oturum, `main`, sürüm v1.2.0: v1.1.0'daki Vodafone varsayımı sahada tutmadı (Vodafone hattında servis çalışırken 5 adresin 5'i RST). **U4 kapandı** (otomatik strateji taraması). M4'e ek yöntemler: `md5`, `noack` sahte paketleri, `snimid` bölme, `split_mode` ayarı; sahte SNI artık `aaaa…` yerine geçerli görünümlü bir ad (`www.….com`). `gelistirme` dalı için not: K1 testleri sahte SNI'nin `a` ile dolduğunu varsayıyorsa güncellenmeli. Vodafone'da çalışan yöntem hâlâ bilinmiyor; tarama sonucu bekleniyor. |
 | 2026-12-06 | Proje sahibiyle etkileşimli oturum, `gelistirme` dalı (sürüm 1.3.0, henüz `main`'e birleşmedi): yurt ağında programın interneti kesmesi üzerine **D7, D8, U8, M10 eklendi**; D2, D3, D7, U8 "çözüm gelistirme dalında", D1/D5/U6 kısmen. Yurt ağında canlı ölçüm (Tanı): DNS temiz, UDP açık, Discord/Roblox TLS SNI'ye göre RST, FortiGate SSL denetimi imzası → engel türü SNI; yerel DNS (C) bu yüzden ertelendi. Yeni testler: 120 toplam (`test.ps1`); tam dal incelemesi sonrası düzeltmelerle 137. |
+| 2026-12-07 | Proje sahibiyle etkileşimli oturum, `gelistirme` dalı (sürüm 1.4.0, henüz `main`'e birleşmedi): saha raporu engelin **proxy tipi FortiGate** (SNI RST) olduğunu gösterdi; paket yöntemleri 20/20 başarısız. **M11 eklendi** — Roblox yerel TLS relay (sahte SNI + Host başlığı; sahada `www.roblox.com` 200 OK). Beş modül (SniTools, CertAuthority, TlsRelay, HostsFile, bağlama) TDD ile; yönlendirme için WinDivert yerine hosts (güvenlik kararı, bkz. tasarım dokümanı); `roblox_relay=1`, varsayılan kapalı; `Servisi kaldır` kök CA + hosts'u temizler. 162/162 test. Web sitesi muhtemelen açılır; oyun istemcisi sertifika sabitlemesi sahada test edilecek (kullanıcı onayladı). |
 | 2026-12-04 | Aynı oturum, `main`, sürüm v1.2.1: Vodafone makinesinde tarama ilk motor açılışında `WinDivertOpen` = `0x8032000A` (FWP_E_IN_USE) ile durdu; motor kapalıyken iki adres de RST (SNI engeli kesin). Kök neden bulunamadı (WinDivert kaynağında bu kodu açılış yolunda döndüren yer yok). Sağlamlaştırma: tarama artık WinDivert'i bir kez açıp stratejiyi canlı değiştiriyor (`DpiEngine.SetOptions`); açılışta geçici hatalarda yeniden deneme + `sc stop WinDivert` ile sıfırlama (`OpenWithRecovery`); hata mesajına sürücü durumu ekleniyor; çalışan GoodbyeDPI/zapret için uyarı. |
 
 ## Güncelleme kuralları

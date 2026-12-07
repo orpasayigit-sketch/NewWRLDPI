@@ -11,6 +11,20 @@ açıyor (Cloudflare ECH destekliyor) ama Roblox ECH desteklemiyor, bu yüzden t
 
 **Hedef:** Roblox'a servis olarak kurulabilen bir programla erişim.
 
+> **Uygulama kararı (2026-12-07, tasarımdan sapma — yönlendirme yöntemi):**
+> Yönlendirme için WinDivert yerine **hosts dosyası** kullanıldı (Roblox adları →
+> `127.0.0.1`; relay `127.0.0.1:443` dinler). Gerekçe **güvenlik**: WinDivert ile paket
+> yeniden yönlendirme yanlış giderse tüm ağ kesilebilir ve relay'in kendi çıkış
+> bağlantısıyla döngü oluşur; hosts yöntemi hata durumunda **yalnızca Roblox adlarını**
+> etkiler (relay ölü ise `127.0.0.1:443`'te dinleyen olmaz → yalnızca Roblox açılmaz,
+> internet değil). Bedeli: joker yok, adlar `HostsFile.DefaultHosts`'ta açıkça listelenir
+> (eksik çıkan ad sonradan eklenir). Döngüyü önlemek için `TlsRelay.ResolveClean` gerçek
+> IP'yi hosts'u **atlayarak** çözer (DoH `cloudflare-dns.com`, olmazsa `1.1.1.1` düz UDP).
+> Aşağıdaki §"Parçalar"da `RobloxRedirect.cs` (WinDivert) yerine `HostsFile.cs` +
+> `RobloxRelayHost.cs` geçerlidir. Fail-safe (hosts yazılamazsa relay durur, hosts'a
+> dokunulmaz) yönetici olmadan doğrulandı. **Durum: v1.4.0 `gelistirme` dalında, 162/162
+> test; saha doğrulaması bekleniyor.**
+
 ## Saha kanıtı (2026-12-07, yurt ağından ölçüldü)
 
 - Roblox IP'lerine (`128.116.0.0/16`) **gerçek SNI** ile → FortiGate RST (tüm IP'ler).

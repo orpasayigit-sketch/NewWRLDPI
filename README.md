@@ -123,6 +123,26 @@ Sonuca göre:
 > `DNS değiştirilmedi: yerel DNS (DoH) bu sürümde henüz yok` yazar. Yurt ağında DNS engeli raporla
 > doğrulanırsa eklenecek.
 
+### Roblox erişimi (deneysel, v1.4.0)
+
+Engel **proxy tipi** bir güvenlik duvarıysa (FortiGate gibi; `ozet.engel_turu` "SNI engeli",
+imza `FortiGate` ve "Otomatik bul" tüm yöntemlerde başarısız), paket bölme çalışmaz: güvenlik
+duvarı TLS akışını kendisi sonlandırıp yalnızca ClientHello'daki SNI'ye bakar. Bunun için
+Roblox'a özel bir yol eklendi — **"Roblox erişimi (deneysel)"** onay kutusu (veya
+`config.ini` → `roblox_relay=1`):
+
+- Program bu makinede yerel bir **kök sertifika** oluşturur (`%ProgramData%\NewWRLDPI\ca`,
+  Windows güvenilen köke kurulur) ve `127.0.0.1:443`'te bir yerel aracı (relay) dinletir.
+- Roblox alan adları `hosts` dosyasında `127.0.0.1`'e yönlendirilir. Aracı, bağlantıyı yerelde
+  karşılar, gerçek Roblox sunucusuna **sahte bir SNI** ile çıkar (güvenlik duvarı geçer), sunucunun
+  **gerçek** sertifikasını doğrular ve içeriği aktarır. Sunucu içeriği `Host` başlığına göre verir.
+- **"Servisi kaldır"** bu kök sertifikayı ve `hosts` yönlendirmesini kaldırır. Aracı durursa
+  yalnızca Roblox açılmaz; internetin geri kalanı etkilenmez (güvenli taraf).
+
+Yönetici hakkı gerekir (443 portu + `hosts`); en iyisi **"Servis olarak kur"**. Web sitesi
+büyük olasılıkla açılır; Roblox oyun istemcisi (Player) sertifika sabitliyorsa oyun içi bağlantı
+çalışmayabilir — bu sahada denenecek. Discord ECH gerektirdiği için bu yolun kapsamında değildir.
+
 ## Nasıl çalışır?
 
 1. [WinDivert](https://github.com/basil00/WinDivert) ile yalnızca şu paketler yakalanır:
@@ -204,6 +224,7 @@ servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI`
 | `dns_mode` | `auto` (varsayılan: Windows 11 ve DoH erişilebiliyorsa Windows DoH, değilse DNS'e dokunma), `system` (hiç değiştirme), `doh_windows` (Windows 11 DoH; erişim sınanır, yoksa değiştirilmez), `local_stub` (yerel DNS, henüz yok → değiştirilmez). Eski `set_dns=0/1` anahtarı `system`/`auto` olarak okunur. |
 | `doh_endpoints` | Boş = gömülü DoH ucu listesi (cloudflare-dns.com, dns.adguard-dns.com, dns.mullvad.net, dns.quad9.net, dns.google, doh.opendns.com, SNI'siz 1.1.1.1 / 8.8.8.8). Tanı raporu hepsini sınar. |
 | `stub_fallback`, `stub_local_to_upstream`, `stub_cache_max` | Yerel DNS (`local_stub`) ayarları; o mod gelince kullanılır (varsayılan `1`, `1`, `2000`). |
+| `roblox_relay` | `1` = Roblox erişimi (deneysel, varsayılan `0`). Yerel kök sertifika + `127.0.0.1:443` TLS aracı + `hosts` yönlendirme ile proxy tipi SNI engelini aşar (bkz. "Roblox erişimi"). Yönetici hakkı gerekir; `Servisi kaldır` kök sertifikayı ve `hosts` kaydını temizler. |
 | `multi_segment` | `1` = çok segmentli ClientHello takibi (deneysel, varsayılan `0`). Chrome/Edge'in büyük (ML-KEM'li, ~1,7 KB) ClientHello'su tek TCP segmentine sığmaz ve sunucu adı (SNI) ikinci segmentte kalabilir; kapalıyken bu durumda yalnızca sabit pozisyonda bölme yapılır, sahte paket gönderilmez. Açıkken akış kısa süre izlenir, SNI'yi taşıyan devam segmenti de SNI üzerinden bölünür ve ona da sahte paket gönderilir. Otomatik tarama bu ayarı kullanmaz. |
 
 ---

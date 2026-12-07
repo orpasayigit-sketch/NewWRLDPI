@@ -5,12 +5,40 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M11 (Roblox relay, Aşama 2) | Kuruldu (`roblox_relay=1`; saha testi bekliyor) | 2026-12-07 | `ea26764` … `e7efe3d` (sürüm 1.4.0) |
 | D7, D2, D3, U8 (D1/D5/U6 kısmen) | Çözüldü (`dns_mode=auto` varsayılan; Tanı) | 2026-12-06 | `f991011` … `4b9394c` (sürüm 1.3.0) |
 | M2 | Çözüldü (varsayılan kapalı, `multi_segment=1`) | 2026-12-06 | M2: cok segmentli ClientHello takibi |
 | M1 | Çözüldü (varsayılan kapalı, `ipv6=1`) | 2026-12-05 | M1: IPv6 TCP islemeyi ayarla ac |
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-07 — Roblox yerel TLS relay (Aşama 2, M11) — v1.4.0
+
+Saha raporu Aşama 1'den sonra: yurttaki engel **proxy tipi FortiGate**; yalnızca ClientHello'daki
+SNI'ye bakıp tanınan adlara RST atıyor (paket düzeyi yöntemler 20/20 başarısız). Sahada doğrulandı:
+Roblox IP'lerine (`128.116.0.0/16`) **sahte SNI** ile bağlanınca FortiGate geçiriyor, sunucu geçerli
+public (Sectigo) sertifika veriyor ve içeriği **Host başlığına** göre sunuyor → `https://www.roblox.com`
+200 OK geldi. Buna dayanarak yerel bir TLS relay kuruldu:
+
+1. **SniTools** — sahte SNI üretimi (aynı uzunluk), Roblox IP aralığı, ClientHello SNI ayrıştırma (9 test).
+2. **CertAuthority** — yerel kök CA + yaprak sertifika (`CertificateRequest`/`CreateSelfSigned`, kutu içi
+   `csc`); kök yalnızca bu makinede, `%ProgramData%\NewWRLDPI\ca`; LocalMachine güvenilen köke kurulur;
+   SslStream için yaprak kalıcı anahtar kabına PFX ile alınır (4 test).
+3. **TlsRelay** — istemci TLS'ini yerelde karşılar (SNI'ye göre yaprak), sahte SNI ile Roblox'a çıkar,
+   sunucunun **gerçek** sertifikasını doğrular (ad uyuşmazlığı hariç; FortiGate/kendi kök reddedilir),
+   baytları aktarır. Gerçek IP'yi hosts'u **atlayarak** çözer (DoH, olmazsa 1.1.1.1 düz UDP) (4 test).
+4. **HostsFile** — Roblox adlarını `127.0.0.1`'e eşler; `BuildBlock`/`StripBlock`/`Merge` saf ve
+   idempotent; Apply/Remove (7 test). *WinDivert yerine hosts seçildi (güvenlik; bkz. tasarım dokümanı).*
+5. **Bağlama** — `roblox_relay=0|1` ayarı (varsayılan kapalı), GUI onay kutusu, servis/arka plan
+   başlat-durdur, `RobloxRelayHost` fail-safe sıra (hosts yazılamazsa relay durur, hosts'a dokunulmaz;
+   yönetici olmadan doğrulandı), `Servisi kaldır` kök CA + hosts'u temizler.
+
+Kök CA kurulumu ve oyun istemcisinin (Roblox Player) sertifika sabitleyip sabitlemediği **kullanıcı
+tarafından onaylandı** (web sitesi büyük olasılıkla açılır; oyun istemcisi belirsiz, sahada test edilecek).
+162/162 test. `gelistirme` dalına itildi → CI artifact kullanıcı testi için.
 
 ---
 
