@@ -212,12 +212,36 @@ namespace NewWRLDPI
             try { if (b != null) b.Close(); } catch { }
         }
 
-        // Gercek IP cozumleme: once sistem (yurt DNS temiz), olmazsa dogrudan deneme yok.
+        // Gercek IP cozumleme: hosts dosyasini ATLAMALI. Yonlendirme icin Roblox adlari
+        // hosts'ta 127.0.0.1'e esleniyor; sistem cozumleyicisi kullanilsa relay kendine
+        // baglanip DONGUYE girer. Bu yuzden once sifreli DoH (cloudflare-dns.com@CDN IP),
+        // olmazsa dogrudan 1.1.1.1'e duz UDP sorgusu.
         private static IPAddress ResolveClean(string host)
+        {
+            IPAddress ip = ResolveDoh(host);
+            if (ip != null) return ip;
+            try
+            {
+                var pr = DnsProbe.PlainResolve(IPAddress.Parse("1.1.1.1"), host, DnsMessage.TypeA, 2500);
+                if (pr != null && pr.Reachable)
+                    foreach (var a in pr.Ips) return a;
+            }
+            catch { }
+            return null;
+        }
+
+        private static IPAddress ResolveDoh(string host)
         {
             try
             {
-                foreach (var a in Dns.GetHostAddresses(host))
+                var client = new DohClient();
+                string err;
+                byte[] resp = client.Exchange("cloudflare-dns.com", "/dns-query", IPAddress.Parse("104.16.248.249"),
+                    DnsMessage.BuildQuery(host, DnsMessage.TypeA, DnsProbe.RandomId(), false), 4000, out err);
+                if (resp == null) return null;
+                var r = DnsMessage.Parse(resp);
+                if (r == null) return null;
+                foreach (var a in r.Addresses())
                     if (a.AddressFamily == AddressFamily.InterNetwork) return a;
             }
             catch { }
