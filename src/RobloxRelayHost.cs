@@ -72,9 +72,19 @@ namespace NewWRLDPI
         public void Stop()
         {
             // Önce hosts'u kaldır: relay durduktan sonra adlar olu 127.0.0.1'e dusmesin.
-            try { if (_hostsApplied) { HostsFile.RemoveDefault(); _hostsApplied = false; } }
-            catch (Exception ex) { _log("Roblox: hosts kaldırılamadı: " + ex.Message); }
+            // hosts kaldirilAMAZsa relay'i AYAKTA birak (yoksa adlar olu bir dinleyiciye duser) ve cik.
+            if (_hostsApplied)
+            {
+                try { HostsFile.RemoveDefault(); _hostsApplied = false; }
+                catch (Exception ex)
+                {
+                    _log("Roblox: hosts kaldırılamadı: " + ex.Message +
+                         " (relay açık bırakılıyor; adlar canlı relay'e gitsin, sonra tekrar deneyin).");
+                    return;
+                }
+            }
             try { if (_relay != null) _relay.Stop(); } catch { }
+            try { if (_ca != null) _ca.ClearLeaves(); } catch { }
             _relay = null;
             if (Running) _log("Roblox erişimi kapandı: hosts yönlendirme kaldırıldı, relay durdu.");
             Running = false;

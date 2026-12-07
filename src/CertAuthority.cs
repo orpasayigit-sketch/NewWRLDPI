@@ -9,8 +9,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
 
 namespace NewWRLDPI
 {
@@ -92,7 +94,14 @@ namespace NewWRLDPI
                     try
                     {
                         if (!Directory.Exists(CaDir)) Directory.CreateDirectory(CaDir);
+                        // Önce yaz, SONRA kisitla: dizini admin-only yapmadan once yazilmali,
+                        // yoksa yazan surec (yonetici degilse) kendi erisimini kaybedip yazamaz.
+                        // Özel anahtar dosyasi yalnizca Yoneticiler + SYSTEM okuyabilsin: kök
+                        // LocalMachine güvenilen köke kurulduğu icin, pfx herkesce okunabilir
+                        // kalirsa yetkisiz bir yerel kullanici anahtari alip tüm HTTPS'i MITM edebilir.
                         File.WriteAllBytes(RootPfxPath, _root.Export(X509ContentType.Pfx));
+                        RestrictToAdmins(RootPfxPath, false);
+                        RestrictToAdmins(CaDir, true);
                     }
                     catch { }
                 }
@@ -117,9 +126,70 @@ namespace NewWRLDPI
                 // kalici anahtar kabina geri alinca kullanilabilir olur.
                 c = new X509Certificate2(ephemeral.Export(X509ContentType.Pfx), (string)null,
                     X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet);
+                try { ephemeral.Reset(); } catch { }  // gecici anahtari serbest birak
                 _leaves[host] = c;
                 return c;
             }
+        }
+
+        // Relay durunca cagrilir: her yaprak sertifikanin diske yazilmis (PersistKeySet)
+        // ozel anahtar kabini sil ki profilde birikmesinler.
+        public void ClearLeaves()
+        {
+            lock (_gate)
+            {
+                foreach (var kv in _leaves) DeleteKey(kv.Value);
+                _leaves.Clear();
+            }
+        }
+
+        // Sertifikanin CSP (CAPI) ozel anahtar kabini kalicilik dışı yapip siler.
+        // PFX ice aktarimi .NET Framework'te varsayilan CAPI anahtari uretir (RSACryptoServiceProvider);
+        // CNG anahtari icin PrivateKey getter'i firlatir -> try/catch ile yutulur.
+        private static void DeleteKey(X509Certificate2 c)
+        {
+            if (c == null) return;
+            try
+            {
+                if (c.HasPrivateKey)
+                {
+                    var rsa = c.PrivateKey as RSACryptoServiceProvider;
+                    if (rsa != null) { rsa.PersistKeyInCsp = false; rsa.Clear(); }
+                }
+            }
+            catch { }
+            try { c.Reset(); } catch { }
+        }
+
+        // Yol icin DACL'i yalnizca Yoneticiler + SYSTEM olacak sekilde ayarlar (devralma kapali).
+        // Dosyayi/dizini olusturan surec sahibi oldugu icin DACL'i yonetici olmadan da degistirebilir.
+        private static void RestrictToAdmins(string path, bool isDir)
+        {
+            try
+            {
+                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                if (isDir)
+                {
+                    var di = new DirectoryInfo(path);
+                    var sec = new DirectorySecurity();
+                    sec.SetAccessRuleProtection(true, false); // devralmayi kaldir, mevcut kurallari kopyalama
+                    var inh = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+                    sec.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, inh, PropagationFlags.None, AccessControlType.Allow));
+                    sec.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, inh, PropagationFlags.None, AccessControlType.Allow));
+                    di.SetAccessControl(sec);
+                }
+                else
+                {
+                    var fi = new FileInfo(path);
+                    var sec = new FileSecurity();
+                    sec.SetAccessRuleProtection(true, false);
+                    sec.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow));
+                    sec.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, AccessControlType.Allow));
+                    fi.SetAccessControl(sec);
+                }
+            }
+            catch { }
         }
 
         public static void InstallRoot(X509Certificate2 root)
@@ -156,6 +226,18 @@ namespace NewWRLDPI
                     foreach (var c in toRemove) { store.Remove(c); removed++; }
                 }
                 finally { store.Close(); }
+            }
+            catch { }
+            // Kökün diskteki (MachineKeySet) ozel anahtar kabini de sil: dosya silinince
+            // kalan anahtar kabi artik güvenilmez (store'da kök yok) ama temizlemek dogrusu.
+            try
+            {
+                if (File.Exists(RootPfxPath))
+                {
+                    var r = new X509Certificate2(File.ReadAllBytes(RootPfxPath), (string)null,
+                        X509KeyStorageFlags.Exportable | X509KeyStorageFlags.MachineKeySet);
+                    DeleteKey(r);
+                }
             }
             catch { }
             try { if (File.Exists(RootPfxPath)) File.Delete(RootPfxPath); } catch { }

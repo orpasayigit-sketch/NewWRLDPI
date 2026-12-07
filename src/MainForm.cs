@@ -400,10 +400,12 @@ namespace NewWRLDPI
 
                 // Roblox erisimi (deneysel): relay 127.0.0.1:443 + hosts yonlendirme.
                 // Kapaliysa onceki calismadan kalan hosts blogunu temizle.
+                // Senkron baslat (Program/ServiceMode gibi): Stop yalnizca UI is parcaciginda
+                // cagrildigi icin Start/Stop yarisi olusmaz, bayat hosts kaydi kalmaz.
                 if (_cfg.RobloxRelay)
                 {
                     _relay = new RobloxRelayHost(AppendLog);
-                    System.Threading.ThreadPool.QueueUserWorkItem(st => { try { _relay.Start(); } catch (Exception rex) { AppendLog("Roblox: " + rex.Message); } });
+                    try { _relay.Start(); } catch (Exception rex) { AppendLog("Roblox: " + rex.Message); }
                 }
                 else
                 {
