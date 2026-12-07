@@ -11,6 +11,7 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("BuildFilter: varsayilan portlar", Filter_Default);
             TestRunner.Add("BuildFilter: bos port listesi tum TCP", Filter_NoPorts);
             TestRunner.Add("BuildFilter: ipv6 acikken IPv4 + IPv6", Filter_IPv6);
+            TestRunner.Add("BuildFilter: relay acikken loopback + Roblox araligi haric", Filter_RelayExclude);
             TestRunner.Add("BuildQuicFilter: giden UDP 443", Filter_Quic);
             TestRunner.Add("ForProfile: bilinen profiller", Profile_Known);
             TestRunner.Add("ForProfile: bilinmeyen / null profil Genel ayarlari", Profile_Unknown);
@@ -29,6 +30,19 @@ namespace NewWRLDPI.Tests
             var o = new EngineOptions();
             Assert.Equal("outbound and ip and tcp and tcp.PayloadLength > 0 and (tcp.DstPort == 80 or tcp.DstPort == 443)",
                 o.BuildFilter(), "varsayilan filtre");
+        }
+
+        private static void Filter_RelayExclude()
+        {
+            var o = new EngineOptions();
+            string def = o.BuildFilter();
+            Assert.True(def.IndexOf("loopback") < 0 && def.IndexOf("128.116") < 0, "varsayilan: haric tutma yok");
+            o.ExcludeRelayTraffic = true;
+            string f = o.BuildFilter();
+            // Relay'in kendi trafigi motorca bolunmesin: loopback (127/8) + Roblox araligi (128.116/16).
+            Assert.True(f.IndexOf("127.0.0.0") >= 0 && f.IndexOf("127.255.255.255") >= 0, "loopback haric: " + f);
+            Assert.True(f.IndexOf("128.116.0.0") >= 0 && f.IndexOf("128.116.255.255") >= 0, "Roblox araligi haric: " + f);
+            Assert.True(f.IndexOf("(tcp.DstPort == 80 or tcp.DstPort == 443)") >= 0, "port kismi korunur");
         }
 
         private static void Filter_NoPorts()

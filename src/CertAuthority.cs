@@ -77,6 +77,17 @@ namespace NewWRLDPI
 
         public static string RootPfxPath { get { return Path.Combine(CaDir, "root.pfx"); } }
 
+        // Genel (public) kök sertifika, okunabilir bir yere: Firefox/Zen Windows deposunu
+        // kullanmaz; kullanici bu .crt'yi tarayicisina elle aktarabilsin (ozel anahtar DEGIL).
+        public static string RootCerPath
+        {
+            get
+            {
+                string parent = Path.GetDirectoryName(CaDir); // %ProgramData%\NewWRLDPI
+                return Path.Combine(parent, "NewWRLDPI-root.crt");
+            }
+        }
+
         // Kök CA'yi yukle (yoksa uret+kaydet) ve Windows guvenilen kok deposuna kur.
         public X509Certificate2 EnsureRoot()
         {
@@ -108,6 +119,8 @@ namespace NewWRLDPI
                 // Yonetici degilsek (ya da depo erisilemezse) kurulum basarisiz olabilir;
                 // relay yine de calisir (uretimde servis/yonetici kurar).
                 try { InstallRoot(_root); } catch { }
+                // Genel sertifikayi okunabilir .crt olarak yaz (Firefox/Zen elle aktarim).
+                try { File.WriteAllBytes(RootCerPath, _root.Export(X509ContentType.Cert)); } catch { }
                 return _root;
             }
         }
@@ -241,6 +254,7 @@ namespace NewWRLDPI
             }
             catch { }
             try { if (File.Exists(RootPfxPath)) File.Delete(RootPfxPath); } catch { }
+            try { if (File.Exists(RootCerPath)) File.Delete(RootCerPath); } catch { }
             try { if (Directory.Exists(CaDir)) Directory.Delete(CaDir, true); } catch { }
             return "Yerel kök sertifika kaldırıldı (" + removed + " kayıt).";
         }

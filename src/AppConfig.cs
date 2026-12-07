@@ -150,6 +150,8 @@ namespace NewWRLDPI
             o.FakeTtl = FakeTtl;
             o.HandleIPv6 = HandleIPv6;
             o.MultiSegment = MultiSegment;
+            // Relay acikken motor, relay'in kendi trafigini (loopback + Roblox araligi) bolmesin.
+            o.ExcludeRelayTraffic = RobloxRelay;
             if (FakeMethods.HasValue) o.FakeMethods = FakeMethods.Value;
             if (ReverseFrag.HasValue) o.ReverseFrag = ReverseFrag.Value;
             if (Mode.HasValue) o.Mode = Mode.Value;

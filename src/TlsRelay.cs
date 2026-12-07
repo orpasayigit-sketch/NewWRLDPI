@@ -180,7 +180,11 @@ namespace NewWRLDPI
                 try { serverTls.AuthenticateAsClient(fakeSni, null, SslProtocols.Tls12, false); }
                 catch (Exception ex)
                 {
-                    _log("relay: " + sni + " için sunucu TLS başarısız (" + (certOk ? ex.Message : "sertifika reddedildi: " + LastServerCertIssuer) + ").");
+                    string reason;
+                    if (certOk) reason = ex.Message;
+                    else if (!string.IsNullOrEmpty(LastServerCertIssuer)) reason = "sertifika reddedildi: " + LastServerCertIssuer;
+                    else reason = "el sıkışma başarısız (ağ/RST ya da motor karışması): " + ex.Message;
+                    _log("relay: " + sni + " için sunucu TLS başarısız (" + reason + ").");
                     Close(client, outTcp); return;
                 }
 

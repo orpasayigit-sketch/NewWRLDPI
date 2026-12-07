@@ -85,6 +85,12 @@ namespace NewWRLDPI
         // WinDivert isleyici onceligi (daha yuksek = daha once). 0 = varsayilan.
         public short Priority = 0;
 
+        // Roblox relay acikken: relay'in KENDI giden TLS'ini motor BOLMEMELI, yoksa sahte
+        // paket enjeksiyonu relay'in sahte-SNI el sikismasini bozar ("SSPI cagrisi basarisiz").
+        // Bu bayrak loopback'i (127/8; relay sunucu tarafi) ve Roblox IP araligini
+        // (128.116/16; relay'in cikisi) filtreden cikarir. Aralik SniTools.DefaultRanges ile ayni.
+        public bool ExcludeRelayTraffic = false;
+
         // Profil adi (yalnizca bilgi/log amacli).
         public string ProfileName = "Genel";
 
@@ -97,7 +103,18 @@ namespace NewWRLDPI
                 portConds.Add("tcp.DstPort == " + p);
             string portPart = portConds.Count > 0 ? "(" + string.Join(" or ", portConds) + ")" : "tcp";
             string ipPart = HandleIPv6 ? "(ip or ipv6)" : "ip";
-            return "outbound and " + ipPart + " and tcp and tcp.PayloadLength > 0 and " + portPart;
+            string filter = "outbound and " + ipPart + " and tcp and tcp.PayloadLength > 0 and " + portPart;
+            if (ExcludeRelayTraffic)
+            {
+                // ip.DstAddr karsilastirmasi (loopback keyword'une guvenmeden) IPv4 icin gecerli.
+                // 127/8: relay sunucu tarafi (loopback). 128.116/16: relay'in Roblox cikisi.
+                // 104.16.248.249: relay'in IP cozumleme DoH ucu (TlsRelay.ResolveDoh) -> bolunmesin
+                // ki cozumleme hizli ve dogru olsun; yoksa her ad icin 4 sn DoH-hatasi + UDP yedegi.
+                filter += " and not (ip.DstAddr >= 127.0.0.0 and ip.DstAddr <= 127.255.255.255)"
+                       +  " and not (ip.DstAddr >= 128.116.0.0 and ip.DstAddr <= 128.116.255.255)"
+                       +  " and ip.DstAddr != 104.16.248.249";
+            }
+            return filter;
         }
 
         // QUIC dusurme icin filtre (giden UDP 443, IPv4 + IPv6).
