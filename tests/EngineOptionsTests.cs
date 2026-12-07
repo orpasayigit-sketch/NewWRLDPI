@@ -11,6 +11,7 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("BuildFilter: varsayilan portlar", Filter_Default);
             TestRunner.Add("BuildFilter: bos port listesi tum TCP", Filter_NoPorts);
             TestRunner.Add("BuildFilter: ipv6 acikken IPv4 + IPv6", Filter_IPv6);
+            TestRunner.Add("BuildFilter: relay acikken loopback + Roblox araligi haric", Filter_RelayExclude);
             TestRunner.Add("BuildQuicFilter: giden UDP 443", Filter_Quic);
             TestRunner.Add("ForProfile: bilinen profiller", Profile_Known);
             TestRunner.Add("ForProfile: bilinmeyen / null profil Genel ayarlari", Profile_Unknown);
@@ -29,6 +30,28 @@ namespace NewWRLDPI.Tests
             var o = new EngineOptions();
             Assert.Equal("outbound and ip and tcp and tcp.PayloadLength > 0 and (tcp.DstPort == 80 or tcp.DstPort == 443)",
                 o.BuildFilter(), "varsayilan filtre");
+        }
+
+        private static void Filter_RelayExclude()
+        {
+            var o = new EngineOptions();
+            string def = o.BuildFilter();
+            Assert.True(def.IndexOf("128.116") < 0, "varsayilan: haric tutma yok");
+            o.ExcludeRelayTraffic = true;
+            string f = o.BuildFilter();
+            // Relay'in kendi trafigi motorca bolunmesin: loopback (127/8) + Roblox araligi (128.116/16) + DoH ucu.
+            Assert.True(f.IndexOf("127.0.0.0") >= 0 && f.IndexOf("127.255.255.255") >= 0, "loopback haric: " + f);
+            Assert.True(f.IndexOf("128.116.0.0") >= 0 && f.IndexOf("128.116.255.255") >= 0, "Roblox araligi haric: " + f);
+            Assert.True(f.IndexOf("104.16.248.249") >= 0, "DoH ucu haric: " + f);
+            Assert.True(f.IndexOf("(tcp.DstPort == 80 or tcp.DstPort == 443)") >= 0, "port kismi korunur");
+            // WinDivert 2.x filtre dili "not (...)", ">=/<=" ve CIDR bicimlerini REDDEDER (gercek DLL ile
+            // WinDivertHelperCompileFilter uzerinden dogrulandi: hata 87). Yalnizca
+            // "(ip.DstAddr < X or ip.DstAddr > Y)" (De Morgan) ve "!=" derlenir.
+            Assert.True(f.IndexOf("not (") < 0, "gecersiz 'not (...)' bicimi kullanilmamali: " + f);
+            Assert.True(f.IndexOf(">=") < 0 && f.IndexOf("<=") < 0, "gecersiz >=/<= kullanilmamali: " + f);
+            Assert.True(f.IndexOf("/8") < 0 && f.IndexOf("/16") < 0, "CIDR kullanilmamali: " + f);
+            Assert.True(f.IndexOf("ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255") >= 0, "loopback De Morgan bicimi: " + f);
+            Assert.True(f.IndexOf("ip.DstAddr < 128.116.0.0 or ip.DstAddr > 128.116.255.255") >= 0, "Roblox De Morgan bicimi: " + f);
         }
 
         private static void Filter_NoPorts()

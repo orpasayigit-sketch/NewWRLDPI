@@ -78,6 +78,19 @@ jobs:
             3. Bulunduysa **"Servis olarak kur"**. Hiçbiri geçmezse exe yanında oluşan
                `tarama-sonucu.txt` dosyasını bir issue ile paylaşın.
 
+            ### Roblox erişimi (deneysel, v1.4.0+)
+            Yurt/okul gibi **proxy tipi** güvenlik duvarları (ör. FortiGate) Roblox'u SNI'ye
+            göre engelliyorsa paket bölme çalışmaz; bunun için ayrı bir yol eklendi:
+            1. **"Servis olarak kur"** (yönetici gerekir: 443 portu + hosts).
+            2. Pencerede **"Roblox erişimi (deneysel)"** kutusunu işaretleyip **Başlat**. İlk
+               açılışta bu makineye yerel bir kök sertifika kurulur (Windows güvenilen köke;
+               **"Servisi kaldır"** bu sertifikayı ve hosts yönlendirmesini kaldırır).
+            3. Tarayıcıda `www.roblox.com` açılmalı. Roblox oyun istemcisi (Player) sertifika
+               sabitliyorsa oyun içi bağlantı çalışmayabilir — bu kısım deneyseldir.
+            Varsayılan **kapalıdır** (`roblox_relay=0`); yalnızca kutuyu işaretleyince devreye
+            girer. Aracı durursa yalnızca Roblox etkilenir, internetin geri kalanı çalışır.
+            Discord bu yolun kapsamında değildir (ECH gerektirir).
+
             Teknikler: TCP ClientHello bölme (SNI / sabit / SNI ortası, ters sıra seçenekli),
             sahte paket desync (TTL / hatalı SEQ / hatalı sağlama / MD5 / ACK'siz), otomatik
             strateji taraması, QUIC engelleme, DNS-over-HTTPS (erişim sınamalı, yedekli),

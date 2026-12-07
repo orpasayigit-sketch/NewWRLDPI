@@ -11,6 +11,7 @@ namespace NewWRLDPI
     {
         public const string SERVICE_NAME = "NewWRLDPI";
         private DpiEngine _engine;
+        private RobloxRelayHost _relay;
         private InstanceLock _lock;
 
         public DpiService()
@@ -41,6 +42,18 @@ namespace NewWRLDPI
                 _engine.Log += m => TryEventLog(m, EventLogEntryType.Information);
                 _engine.Start();
 
+                // Roblox erisimi (deneysel): relay 127.0.0.1:443 + hosts yonlendirme.
+                // Kapaliysa onceki calismadan kalan hosts blogunu temizle.
+                if (cfg.RobloxRelay)
+                {
+                    _relay = new RobloxRelayHost(m => TryEventLog(m, EventLogEntryType.Information));
+                    _relay.Start();
+                }
+                else
+                {
+                    RobloxRelayHost.RecoverIfBroken(m => TryEventLog(m, EventLogEntryType.Information));
+                }
+
                 // DNS karari motor basladiktan sonra, SCM'nin 30 s sinirina
                 // takilmamak icin ayri is parcaciginda (sondalar surebilir).
                 RequestAdditionalTime(20000);
@@ -53,6 +66,8 @@ namespace NewWRLDPI
             catch (Exception ex)
             {
                 TryEventLog("Baslatma hatasi: " + ex.Message, EventLogEntryType.Error);
+                try { if (_relay != null) _relay.Stop(); } catch { }
+                _relay = null;
                 try { if (_engine != null) _engine.Stop(); } catch { }
                 _engine = null;
                 ReleaseLock();
@@ -62,6 +77,8 @@ namespace NewWRLDPI
 
         protected override void OnStop()
         {
+            try { if (_relay != null) _relay.Stop(); } catch { }
+            _relay = null;
             try { if (_engine != null) _engine.Stop(); } catch { }
             _engine = null;
             // Yerel DNS stub modundaysa DNS yedekten geri yuklenir (dinleyen kalmaz).
@@ -189,6 +206,10 @@ namespace NewWRLDPI
             string name = DpiService.SERVICE_NAME;
             string del = StopAndDelete(name);
             string msg = "Servis durduruldu ve kaldirildi.\n" + del;
+
+            // Roblox erisimi artiklari: hosts yonlendirmesini kaldir, yerel kök CA'yi sil.
+            try { HostsFile.RemoveDefault(); } catch { }
+            try { msg += "\n" + CertAuthority.UninstallRoot(); } catch { }
 
             // Kurulum klasorunu temizle (bu exe oradan calismiyorsa).
             string dstDir;

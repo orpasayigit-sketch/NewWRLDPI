@@ -23,6 +23,8 @@ namespace NewWRLDPI
         private CheckBox _reverseFrag;
         private ComboBox _dnsMode;
         private ComboBox _dns;
+        private CheckBox _robloxRelay;
+        private RobloxRelayHost _relay;
 
         // "DNS" listesi (ad <-> deger ayni sirada).
         private static readonly string[] DnsModeNames =
@@ -103,8 +105,8 @@ namespace NewWRLDPI
         private void BuildUi()
         {
             Text = "NewWRLDPI — DPI Engel Asma Araci";
-            Size = new Size(640, 752);
-            MinimumSize = new Size(560, 672);
+            Size = new Size(640, 810);
+            MinimumSize = new Size(560, 720);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Segoe UI", 9f);
             BackColor = Color.FromArgb(30, 32, 38);
@@ -185,7 +187,18 @@ namespace NewWRLDPI
             _dns.SelectedIndex = 0;
             Controls.Add(_dns);
             AddHint("Erişilemiyorsa DNS değişmez", ctlX + 280, y + 3);
-            y += 40;
+            y += 34;
+
+            _robloxRelay = new CheckBox
+            {
+                Left = ctlX, Top = y, Width = ctlW,
+                Text = "Roblox erişimi (deneysel) — yerel sertifika + 443 yönlendirme",
+                Checked = false, ForeColor = Color.Gainsboro
+            };
+            Controls.Add(_robloxRelay);
+            y += 30;
+            AddHint("İlk açılışta bu makineye yerel bir kök sertifika kurulur; 'Servisi kaldır' kaldırır.", ctlX, y);
+            y += 24;
 
             _btnStart = MakeButton("Başlat", ctlX, y, Color.FromArgb(46, 160, 67));
             _btnStart.Click += (s, e) => StartEngine();
@@ -298,6 +311,7 @@ namespace NewWRLDPI
             _dnsMode.SelectedIndex = mi >= 0 ? mi : 0;
             int di = Array.IndexOf(DnsHelper.Resolvers, _cfg.DnsPrimary);
             if (di >= 0) _dns.SelectedIndex = di;
+            _robloxRelay.Checked = _cfg.RobloxRelay;
         }
 
         private void ApplyProfileDefaults()
@@ -343,6 +357,7 @@ namespace NewWRLDPI
             _cfg.ReverseFrag = _reverseFrag.Checked;
             if (_dnsMode.SelectedIndex >= 0) _cfg.DnsMode = DnsModeValues[_dnsMode.SelectedIndex];
             _cfg.DnsPrimary = _dns.Text;
+            _cfg.RobloxRelay = _robloxRelay.Checked;
             _cfg.Save();
         }
 
@@ -383,6 +398,20 @@ namespace NewWRLDPI
                 SetStrategyControls(false);
                 UpdateStatus("çalışıyor");
 
+                // Roblox erisimi (deneysel): relay 127.0.0.1:443 + hosts yonlendirme.
+                // Kapaliysa onceki calismadan kalan hosts blogunu temizle.
+                // Senkron baslat (Program/ServiceMode gibi): Stop yalnizca UI is parcaciginda
+                // cagrildigi icin Start/Stop yarisi olusmaz, bayat hosts kaydi kalmaz.
+                if (_cfg.RobloxRelay)
+                {
+                    _relay = new RobloxRelayHost(AppendLog);
+                    try { _relay.Start(); } catch (Exception rex) { AppendLog("Roblox: " + rex.Message); }
+                }
+                else
+                {
+                    RobloxRelayHost.RecoverIfBroken(AppendLog);
+                }
+
                 // DNS, motor basladiktan SONRA: DoH sondasi da motorun ClientHello
                 // parcalamasindan gecsin (cloudflare-dns.com SNI'si sik engellenir).
                 ApplyDnsAsync();
@@ -416,6 +445,8 @@ namespace NewWRLDPI
             // gelip erisim yeniden engellenir. DNS'i normale dondurmek icin
             // "DNS'i geri al" dugmesini kullanin. Yerel DNS stub modunda ise
             // dinleyen kalmayacagi icin Teardown DNS'i yedekten geri yukler.
+            try { if (_relay != null) _relay.Stop(); } catch { }
+            _relay = null;
             try { if (_engine != null) _engine.Stop(); } catch { }
             _engine = null;
             ReleaseLock();
