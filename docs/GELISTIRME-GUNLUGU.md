@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M3 | Çözüldü (varsayılan kapalı, `auto_ttl=1`) | 2026-12-07 | M3: otomatik sahte paket TTL'i |
 | M11 (Roblox relay, Aşama 2) | Kuruldu (`roblox_relay=1`; saha testi bekliyor) | 2026-12-07 | `ea26764` … `e7efe3d` (sürüm 1.4.0) |
 | D7, D2, D3, U8 (D1/D5/U6 kısmen) | Çözüldü (`dns_mode=auto` varsayılan; Tanı) | 2026-12-06 | `f991011` … `4b9394c` (sürüm 1.3.0) |
 | M2 | Çözüldü (varsayılan kapalı, `multi_segment=1`) | 2026-12-06 | M2: cok segmentli ClientHello takibi |
@@ -12,6 +13,47 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-07 — M3: otomatik TTL (günlük ajan)
+
+**Madde:** M3 (sabit TTL, oto-TTL yok). Önerilen sırada M1, M2'den sonraki madde. Not: yurttaki proxy tipi
+FortiGate'te (M10) TTL yöntemi zaten işe yaramıyor; bu iş ev/ISS hatları içindir.
+
+**Ne değişti**
+- Yeni `src/AutoTtl.cs`: saf `AutoTtl.EstimateHops` (başlangıç TTL 64/128/255 varsayımı) ve
+  `AutoTtl.ComputeFakeTtl` (`atlama − 2`, en fazla 10; sonuç 2'den küçükse 0 = TTL'li sahte paket
+  gönderme). `AutoTtlTable`: uzak adres → SYN-ACK TTL'i; kilitli (iki iş parçacığı), en çok 4096
+  kayıt (dolunca temizlenir), 10 dk geçerlilik, `TickCount` taşmasına dayanıklı; SYN-ACK bayrakları,
+  IP sürümü, protokol ve her dizi erişimi sınır denetimli.
+- `src/EngineOptions.cs`: `AutoTtl` alanı (varsayılan `false`), `BuildAutoTtlFilter()`
+  (`inbound and ip and tcp and tcp.Syn and tcp.Ack and (tcp.SrcPort == 80 or tcp.SrcPort == 443)`,
+  `ipv6=1` ise `(ip or ipv6)`), `Describe` → `(TTL=oto, yedek 5)`.
+- `src/DpiEngine.cs`: `auto_ttl` açıksa `Start` üçüncü bir **SNIFF** tutamacı açar (paket bekletilmez,
+  yeniden gönderilmez; açılamazsa uyarı + sabit TTL). `AutoTtlLoop` tabloyu doldurur.
+  `ResolveFakeTtl` hem `SendFake` hem `SendContinuation` (M2) için `ttl` yönteminin TTL'ini seçer;
+  SYN-ACK görülmemişse `fake_ttl`. Diğer sahte yöntemler etkilenmez. `Stop` sayaçları günlüğe yazar.
+- `src/AppConfig.cs`: `auto_ttl` anahtarı (okuma/yazma/motora geçirme). README ayar tablosu.
+- Testler: `tests/AutoTtlTests.cs` (8 test), `test.ps1` listesine `AutoTtl.cs`.
+
+**Yeni ayar:** `auto_ttl=0|1`, varsayılan `0` (kapalı). Kapalıyken davranış birebir eskisi gibi.
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile hem uygulama (`src/*.cs`, WinForms/ServiceProcess
+referanslarıyla) hem testler derlendi; 181 testten 170 geçti, 7 atlandı (WinDivert.dll yok), 4 başarısız
+(CertAuthority, mono'da `PlatformNotSupportedException`; değişiklikten önce de aynı). Yeni 8 test geçti.
+
+**Windows'ta test**
+1. `powershell -ExecutionPolicy Bypass -File test.ps1` → tümü geçmeli.
+2. `build\config.ini`'ye `auto_ttl=1` ekleyin (ve `fake_method` içinde `ttl` olsun, örn. Genel profil).
+3. Programı yönetici olarak başlatın; günlükte "Otomatik TTL aktif" ve stratejide `(TTL=oto, yedek 5)` görünmeli.
+4. Engelli bir siteyi açın; motoru durdurunca "Otomatik TTL: kullanılan N, … atlanan M" satırında N > 0 olmalı.
+5. `auto_ttl=0` ile önceki davranışa dönüldüğünü doğrulayın.
+
+**Riskler / kalan iş:** Yol asimetrikse atlama tahmini yanılabilir (`− 2` payı bunun için). DPI sunucuya
+2 atlamadan daha yakınsa artık hiç TTL'li sahte paket gitmez — bu durumda `seq`/`chksum` gibi TTL'siz
+yöntemler gerekir. Otomatik tarama (StrategyScan) `auto_ttl`'yi henüz aday olarak denemiyor; arayüzde
+onay kutusu yok (yalnızca `config.ini`). Pay (`Delta`) ve üst sınır ayarlanabilir değil (sabitler `AutoTtl` içinde).
 
 ---
 

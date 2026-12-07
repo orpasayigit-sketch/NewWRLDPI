@@ -58,6 +58,12 @@ namespace NewWRLDPI
         // Sahte paketin TTL degeri. DPI'a ulasip sunucuya ulasmayacak kadar: ~3-8.
         public int FakeTtl = 5;
 
+        // Otomatik TTL (M3): sunucunun SYN-ACK TTL'inden atlama sayisini tahmin edip
+        // TTL yontemli sahte paketin TTL'ini ona gore sec (AutoTtl). Sunucu cok
+        // yakinsa TTL'li sahte paket atlanir; SYN-ACK gorulmemisse FakeTtl kullanilir.
+        // Yalnizca 'ttl' yontemini etkiler. Yeni: varsayilan KAPALI (config.ini: auto_ttl=1).
+        public bool AutoTtl = false;
+
         // Sahte paketin hangi yontem(ler)le "zararsiz" kilinacagi. Sabit TTL her
         // hatta guvenli degildir: sunucu FakeTtl atlamadan yakinsa sahte paket
         // sunucuya ulasir ve el sikismayi bozar (Vodafone'da Discord uygulamasinin
@@ -119,6 +125,17 @@ namespace NewWRLDPI
                        +  " and ip.DstAddr != 104.16.248.249";
             }
             return filter;
+        }
+
+        // Otomatik TTL icin sunucudan gelen SYN-ACK'leri yalnizca dinleme (sniff) filtresi.
+        public string BuildAutoTtlFilter()
+        {
+            var portConds = new List<string>();
+            foreach (int p in Ports)
+                portConds.Add("tcp.SrcPort == " + p);
+            string portPart = portConds.Count > 0 ? "(" + string.Join(" or ", portConds) + ")" : "tcp";
+            string ipPart = HandleIPv6 ? "(ip or ipv6)" : "ip";
+            return "inbound and " + ipPart + " and tcp and tcp.Syn and tcp.Ack and " + portPart;
         }
 
         // QUIC dusurme icin filtre (giden UDP 443, IPv4 + IPv6).
@@ -236,7 +253,7 @@ namespace NewWRLDPI
         {
             string fm = FakeDesync ? FakeMethodsToString(FakeMethods) : "";
             if (fm.Length == 0) fm = "yok";
-            if (FakeDesync && (FakeMethods & FakeMethod.Ttl) != 0) fm += " (TTL=" + FakeTtl + ")";
+            if (FakeDesync && (FakeMethods & FakeMethod.Ttl) != 0) fm += AutoTtl ? " (TTL=oto, yedek " + FakeTtl + ")" : " (TTL=" + FakeTtl + ")";
             return "bolme=" + SplitModeToString(Mode)
                 + " [" + string.Join(",", FixedSplitPositions) + "]"
                 + (ReverseFrag ? " ters" : "")

@@ -22,6 +22,7 @@ namespace NewWRLDPI
         public SplitMode? Mode = null;
         public bool HandleIPv6 = false;    // IPv6 TCP isleme (M1); deneysel, varsayilan kapali
         public bool MultiSegment = false;  // cok segmentli ClientHello takibi (M2); varsayilan kapali
+        public bool AutoTtl = false;       // SYN-ACK'ten otomatik sahte paket TTL'i (M3); varsayilan kapali
 
         // DNS: auto = sondaya gore (Win11 DoH -> yerel stub -> dokunma).
         // Eski 'set_dns=0' -> system, 'set_dns=1' -> auto.
@@ -87,6 +88,7 @@ namespace NewWRLDPI
             if (map.TryGetValue("reverse_frag", out s)) c.ReverseFrag = Flag(s);
             if (map.TryGetValue("ipv6", out s)) c.HandleIPv6 = Flag(s);
             if (map.TryGetValue("multi_segment", out s)) c.MultiSegment = Flag(s);
+            if (map.TryGetValue("auto_ttl", out s)) c.AutoTtl = Flag(s);
 
             // Eski anahtar once, yeni anahtar varsa onu ezer.
             if (map.TryGetValue("set_dns", out s)) c.DnsMode = Flag(s) ? DnsMode.Auto : DnsMode.System;
@@ -114,6 +116,7 @@ namespace NewWRLDPI
                 "fake_ttl=" + FakeTtl,
                 "ipv6=" + (HandleIPv6 ? "1" : "0"),
                 "multi_segment=" + (MultiSegment ? "1" : "0"),
+                "auto_ttl=" + (AutoTtl ? "1" : "0"),
                 "# dns_mode: auto | system | doh_windows | local_stub",
                 "dns_mode=" + DnsPolicy.ModeToString(DnsMode),
                 "dns1=" + DnsPrimary,
@@ -150,6 +153,7 @@ namespace NewWRLDPI
             o.FakeTtl = FakeTtl;
             o.HandleIPv6 = HandleIPv6;
             o.MultiSegment = MultiSegment;
+            o.AutoTtl = AutoTtl;
             // Relay acikken motor, relay'in kendi trafigini (loopback + Roblox araligi) bolmesin.
             o.ExcludeRelayTraffic = RobloxRelay;
             if (FakeMethods.HasValue) o.FakeMethods = FakeMethods.Value;

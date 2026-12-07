@@ -19,14 +19,20 @@ namespace NewWRLDPI
         private volatile EngineOptions _opt;
         private IntPtr _handle = NativeMethods.INVALID_HANDLE_VALUE;
         private IntPtr _quicHandle = NativeMethods.INVALID_HANDLE_VALUE;
+        private IntPtr _ttlHandle = NativeMethods.INVALID_HANDLE_VALUE;
         private Thread _worker;
         private Thread _quicWorker;
+        private Thread _ttlWorker;
         private volatile bool _running;
         private long _quicDropped;
         private long _faked;
         private long _multiSeg;
         // Cok segmentli ClientHello takibi (M2); yalnizca Loop is parcacigindan kullanilir.
         private readonly HelloTracker _hello = new HelloTracker();
+        // Otomatik TTL (M3): sunucu adresi -> SYN-ACK TTL'i (sniff dongusu yazar).
+        private readonly AutoTtlTable _ttlTable = new AutoTtlTable();
+        private long _autoTtlUsed;
+        private long _autoTtlSkipped;
 
         // Log ve istatistik olaylari (UI icin). Thread-dan cagrilir.
         public event Action<string> Log;
@@ -94,6 +100,26 @@ namespace NewWRLDPI
                 }
             }
 
+            // Otomatik TTL (opsiyonel): SYN-ACK'leri yalnizca dinleyen (SNIFF) ucuncu
+            // isleyici. Paketler bekletilmez/degistirilmez; acilamazsa sabit TTL kullanilir.
+            if (_opt.AutoTtl)
+            {
+                string tf = _opt.BuildAutoTtlFilter();
+                _ttlHandle = NativeMethods.WinDivertOpen(tf, WinDivertLayer.Network, _opt.Priority, WinDivertFlags.Sniff);
+                if (_ttlHandle == NativeMethods.INVALID_HANDLE_VALUE)
+                {
+                    int terr = Marshal.GetLastWin32Error();
+                    Emit("UYARI: Otomatik TTL baslatilamadi (" + terr + "). Sabit TTL (" + _opt.FakeTtl + ") kullanilacak.");
+                    _ttlHandle = NativeMethods.INVALID_HANDLE_VALUE;
+                }
+                else
+                {
+                    Emit("Otomatik TTL aktif (sunucu SYN-ACK TTL'inden; bilinmiyorsa TTL=" + _opt.FakeTtl + ").");
+                    _ttlWorker = new Thread(AutoTtlLoop) { IsBackground = true, Name = "NewWRLDPI-AutoTtl" };
+                    _ttlWorker.Start();
+                }
+            }
+
             Emit("Motor basladi. Engellenen servislere baglanmayi deneyebilirsiniz.");
         }
 
@@ -113,9 +139,16 @@ namespace NewWRLDPI
                     NativeMethods.WinDivertShutdown(_quicHandle, WinDivertShutdown.Both);
             }
             catch { }
+            try
+            {
+                if (_ttlHandle != NativeMethods.INVALID_HANDLE_VALUE)
+                    NativeMethods.WinDivertShutdown(_ttlHandle, WinDivertShutdown.Both);
+            }
+            catch { }
 
             try { if (_worker != null) _worker.Join(2000); } catch { }
             try { if (_quicWorker != null) _quicWorker.Join(2000); } catch { }
+            try { if (_ttlWorker != null) _ttlWorker.Join(2000); } catch { }
 
             try
             {
@@ -135,6 +168,18 @@ namespace NewWRLDPI
                 }
             }
             catch { }
+            try
+            {
+                if (_ttlHandle != NativeMethods.INVALID_HANDLE_VALUE)
+                {
+                    NativeMethods.WinDivertClose(_ttlHandle);
+                    _ttlHandle = NativeMethods.INVALID_HANDLE_VALUE;
+                }
+            }
+            catch { }
+            _ttlTable.Clear();
+            if (_opt.AutoTtl)
+                Emit("Otomatik TTL: kullanilan " + _autoTtlUsed + ", sunucu yakin diye atlanan " + _autoTtlSkipped + ".");
             Emit("Motor durdu. Islenen: " + _processed + ", bolunen: " + _modified + ", sahte: " + _faked + ", coklu segment: " + _multiSeg + ", QUIC dusurulen: " + _quicDropped);
         }
 
@@ -212,6 +257,53 @@ namespace NewWRLDPI
                 // Paketi geri gondermiyoruz => dusurulmus olur.
                 _quicDropped++;
             }
+        }
+
+        // Otomatik TTL dongusu: SNIFF isleyicisi paketin KOPYASINI verir; gercek
+        // paket zaten yoluna devam eder, bu yuzden burada hicbir sey gonderilmez.
+        private void AutoTtlLoop()
+        {
+            int cap = NativeMethods.WINDIVERT_MTU_MAX;
+            byte[] packet = new byte[cap];
+            byte[] addr = new byte[NativeMethods.WINDIVERT_ADDRESS_SIZE];
+
+            while (_running)
+            {
+                uint readLen;
+                if (!NativeMethods.WinDivertRecv(_ttlHandle, packet, (uint)cap, out readLen, addr))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (!_running) break;
+                    if (err == 232) break;   // handle kapaniyor
+                    if (err == 122) continue; // yetersiz tampon
+                    Thread.Sleep(1);
+                    continue;
+                }
+                try
+                {
+                    int n = (int)Math.Min(readLen, (uint)cap);
+                    _ttlTable.Observe(packet, n, NativeMethods.AddrIPv6(addr), Environment.TickCount);
+                }
+                catch { }
+            }
+        }
+
+        // TTL yontemli sahte paketin TTL'i. 0 = gonderme (sunucu cok yakin).
+        // Otomatik TTL kapaliysa ya da sunucunun SYN-ACK'i gorulmediyse FakeTtl.
+        private int ResolveFakeTtl(byte[] packet, int len, ParsedPacket parsed, EngineOptions opt)
+        {
+            if (!opt.AutoTtl) return opt.FakeTtl;
+            int observed;
+            if (!_ttlTable.TryGet(packet, len, parsed.IPv6, Environment.TickCount, out observed))
+                return opt.FakeTtl;
+            int t = AutoTtl.ComputeFakeTtl(observed);
+            if (t <= 0)
+            {
+                _autoTtlSkipped++;
+                return 0;
+            }
+            _autoTtlUsed++;
+            return t;
         }
 
         // true doner ise paket zaten (bolunerek) gonderilmistir.
@@ -351,7 +443,13 @@ namespace NewWRLDPI
                 foreach (var m in order)
                 {
                     if ((opt.FakeMethods & m) == 0) continue;
-                    var fake = PacketUtils.BuildFakeSegment(packet, len, addr, parsed, opt.FakeTtl, m, sniPos, nameLen);
+                    int ttl = opt.FakeTtl;
+                    if (m == FakeMethod.Ttl)
+                    {
+                        ttl = ResolveFakeTtl(packet, len, parsed, opt);
+                        if (ttl <= 0) continue;   // sunucu cok yakin: TTL'li sahte paket ulasirdi
+                    }
+                    var fake = PacketUtils.BuildFakeSegment(packet, len, addr, parsed, ttl, m, sniPos, nameLen);
                     if (fake == null) continue;
                     uint fs;
                     NativeMethods.WinDivertSend(_handle, fake.Item1, (uint)fake.Item2, out fs, fake.Item3);
@@ -382,8 +480,15 @@ namespace NewWRLDPI
         // Yontem secili degilse veya SNI bulunamadiysa hicbir sey gondermez.
         private void SendFake(byte[] packet, int len, byte[] addr, ParsedPacket parsed, FakeMethod method)
         {
-            if ((_opt.FakeMethods & method) == 0) return;
-            var fake = PacketUtils.BuildFakeClientHello(packet, len, addr, parsed, _opt.FakeTtl, method);
+            var opt = _opt;
+            if ((opt.FakeMethods & method) == 0) return;
+            int ttl = opt.FakeTtl;
+            if (method == FakeMethod.Ttl)
+            {
+                ttl = ResolveFakeTtl(packet, len, parsed, opt);
+                if (ttl <= 0) return;   // sunucu cok yakin: TTL'li sahte paket ulasirdi
+            }
+            var fake = PacketUtils.BuildFakeClientHello(packet, len, addr, parsed, ttl, method);
             if (fake == null) return;
             uint sent;
             NativeMethods.WinDivertSend(_handle, fake.Item1, (uint)fake.Item2, out sent, fake.Item3);
