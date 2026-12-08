@@ -5,6 +5,8 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M12 (+ M11 v1.4.3 HostRewriter düzeltmesi) | Çözüldü | 2026-12-08 | M12: relay sunucu sertifikasini SAN adiyla esle |
+| M11 v1.4.3 (clientsettingscdn takma adı) | Kuruldu (proje sahibi, saha testi bekliyor) | 2026-12-07 | `6d3e6ba` |
 | M3 | Çözüldü (varsayılan kapalı, `auto_ttl=1`) | 2026-12-07 | M3: otomatik sahte paket TTL'i |
 | M11 (Roblox relay, Aşama 2) | Kuruldu (`roblox_relay=1`; saha testi bekliyor) | 2026-12-07 | `ea26764` … `e7efe3d` (sürüm 1.4.0) |
 | D7, D2, D3, U8 (D1/D5/U6 kısmen) | Çözüldü (`dns_mode=auto` varsayılan; Tanı) | 2026-12-06 | `f991011` … `4b9394c` (sürüm 1.3.0) |
@@ -13,6 +15,53 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-08 — M12: relay sunucu sertifikası ad denetimi (günlük ajan)
+
+**Madde:** M12 (Önerilen sıra 1). Ayrıca HAFTALIK-ANALIZ 2026-12-07'nin `6d3e6ba` (v1.4.3) için
+istediği takip düzeltmesi: `HostRewriter` artık yalnızca istek başlığındaki `Host:` satırını değiştirir.
+
+**Ne değişti**
+- `src/TlsRelay.cs` `RelayPolicy`: saf `CertCoversHost(IList<string> sanDnsNames, string host)`
+  (tam ad ya da tek etiketli joker; `*.roblox.com` → `www.roblox.com` evet, `roblox.com` /
+  `a.b.roblox.com` / `*.com` / `w*.roblox.com` hayır; harf ve sondaki nokta normalize),
+  `ParseSanDnsNames(byte[] der)` (SAN uzantısının DER değerinden `[2]` dNSName girdileri, her
+  uzunluk/sınır denetimli; yerelleştirilmiş `Format()` kullanılmaz), `SanDnsNamesOf(X509Certificate2)`
+  (OID 2.5.29.17).
+- `TlsRelay.Handle` doğrulama geri çağrısı: zincir + verici politikası geçse bile SAN gerçek hedefi
+  kapsamıyorsa reddedilir. Hedef `outHost`'tur (takma ad varsa `clientsettings.roblox.com`, yoksa SNI).
+  SAN uzantısı yoksa reddedilir. Günlük: `relay: <sni> için sunucu TLS başarısız (sertifika adı uyuşmuyor: <SAN listesi>)`.
+- `src/HostRewriter.cs` yeniden yazıldı: akışı HTTP/1.x istek başlığı / gövde olarak izler. Yalnızca
+  başlık bloğundaki `Host:` değeri (büyük/küçük harf duyarsız, isteğe bağlı `:port`) değiştirilir;
+  gövde `Content-Length` kadar dokunmadan geçer (Content-Length bozulmaz, gövde sonunda bayt
+  bekletilmez → askıda kalma yok); keep-alive sonraki istekler de yeniden yazılır. `Transfer-Encoding`,
+  çözülemeyen `Content-Length` ya da 64 KB'ı aşan başlık görülürse bağlantının geri kalanı aynen aktarılır.
+- Testler: `tests/TlsRelayTests.cs` +6 (tam ad, joker, apex/çok seviye/aşırı geniş joker, alakasız
+  alan/son ek hilesi/boş liste, DER ayrıştırma kısa+uzun biçim, bozuk veri). `tests/HostRewriterTests.cs`
+  yeni anlama göre baştan yazıldı (11 test; genel bayt değiştirme testleri kaldırıldı).
+- README "Roblox erişimi": sertifika adı denetimi bir cümleyle anlatıldı.
+
+**Yeni ayar:** yok (güvenlik düzeltmesi, doğrudan etkin; yalnızca `roblox_relay=1` yolunu etkiler).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (`src/*.cs`) ve testler derlendi.
+191 test: 180 geçti, 7 atlandı (WinDivert.dll yok), 4 başarısız (CertAuthority, mono'da
+`PlatformNotSupportedException`; önceden de aynı). Yeni/yeniden yazılan 17 testin tümü geçti.
+
+**Windows'ta test**
+1. `powershell -ExecutionPolicy Bypass -File test.ps1` → tümü geçmeli.
+2. `roblox_relay=1` ile başlatın; tarayıcıda `https://www.roblox.com` açılmalı. Günlükte
+   "sertifika adı uyuşmuyor" satırı OLMAMALI.
+3. Roblox Player'ı açın (clientsettingscdn takma adı): "Critical Error" çıkmamalı; günlükte
+   `clientsettingscdn … -> clientsettings` satırı görünmeli, ad uyuşmazlığı olmamalı.
+4. (İsteğe bağlı, olumsuz test) `hosts`'a geçici olarak `127.0.0.1 example.com` ekleyip relay'e
+   `https://example.com` ile bağlanmak sertifika kökü sebebiyle zaten başarısız olur; asıl olumsuz
+   durum (yoldaki saldırganın başka ad için geçerli sertifikası) sahada üretilemez, birim testlerle sınanır.
+
+**Riskler / kalan iş:** Roblox bir edge'de SAN'ı hedef adı kapsamayan bir sertifika sunuyorsa o ad
+artık reddedilir (önceden geçerdi) — günlükteki SAN listesine bakılarak görülür. Chunked istek gövdesinden
+sonra aynı bağlantıdaki istekler yeniden yazılmaz (Roblox clientsettings GET kullandığı için beklenmiyor).
 
 ---
 

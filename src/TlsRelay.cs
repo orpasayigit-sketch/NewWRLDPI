@@ -5,16 +5,19 @@
 // HOST basligina gore veriyor (2026-12-07 sahada dogrulandi). Relay:
 //   1. Istemci TLS'ini yerelde karsilar (SNI'ye gore yerel kök CA imzali sertifika sunar),
 //   2. Gercek Roblox IP'sine SAHTE SNI ile baglanir (guvenlik duvari gecer),
-//   3. Sunucunun GERCEK public sertifikasini dogrular (FortiGate/kendi kökümüz degil),
+//   3. Sunucunun GERCEK public sertifikasini dogrular (FortiGate/kendi kökümüz degil;
+//      SAN adi gercek hedefi kapsamali, bkz. RelayPolicy.CertCoversHost),
 //   4. Cozulmus HTTP baytlarini iki yonde oldugu gibi aktarir (Host basligi degismez).
 // Sertifika dogrulamasi ASLA gevsetilmez; yalnizca istemciye kendi kökümüzü sunariz.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Threading;
 
 namespace NewWRLDPI
@@ -69,6 +72,109 @@ namespace NewWRLDPI
             if (low.IndexOf("fortigate", StringComparison.Ordinal) >= 0) return false;
             if (low.IndexOf("newwrldpi", StringComparison.Ordinal) >= 0) return false;
             return true;
+        }
+
+        // M12: Sahte SNI gonderdigimiz icin Windows'un ad denetimi hep "uyusmaz" der; bu yuzden
+        // adi BIZ denetleriz. Sunucu sertifikasinin SAN DNS adlarindan biri gercek hedef adi
+        // (relay'in gittigi host) kapsamali. Joker yalnizca TEK etiketi kapsar:
+        // *.roblox.com -> www.roblox.com evet; roblox.com ve a.b.roblox.com hayir.
+        public static bool CertCoversHost(IList<string> sanDnsNames, string host)
+        {
+            if (sanDnsNames == null || string.IsNullOrEmpty(host)) return false;
+            string h = NormalizeName(host);
+            if (h.Length == 0) return false;
+            foreach (string raw in sanDnsNames)
+            {
+                string san = NormalizeName(raw);
+                if (san.Length == 0) continue;
+                if (san.StartsWith("*.", StringComparison.Ordinal))
+                {
+                    string suffix = san.Substring(1);                 // ".roblox.com"
+                    if (suffix.IndexOf('.', 1) < 0) continue;         // "*.com" gibi asiri genis joker yok sayilir
+                    if (suffix.IndexOf('*') >= 0) continue;
+                    if (h.Length <= suffix.Length) continue;
+                    if (!h.EndsWith(suffix, StringComparison.Ordinal)) continue;
+                    string label = h.Substring(0, h.Length - suffix.Length);
+                    if (label.Length > 0 && label.IndexOf('.') < 0) return true;
+                }
+                else if (san.IndexOf('*') < 0 && san == h)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static string NormalizeName(string s)
+        {
+            if (s == null) return "";
+            string t = s.Trim().ToLowerInvariant();
+            if (t.EndsWith(".", StringComparison.Ordinal)) t = t.Substring(0, t.Length - 1);
+            return t;
+        }
+
+        // SubjectAltName uzantisinin (OID 2.5.29.17) DER degerinden dNSName ([2] IMPLICIT
+        // IA5String, etiket 0x82) girdilerini cikarir. Yerellestirilmis Format() metnine
+        // guvenilmez (Turkce Windows'ta etiket farkli). Bozuk veri -> o ana kadar okunanlar.
+        public static List<string> ParseSanDnsNames(byte[] der)
+        {
+            var names = new List<string>();
+            if (der == null) return names;
+            int pos = 0;
+            if (der.Length < 2 || der[0] != 0x30) return names;   // GeneralNames ::= SEQUENCE
+            pos = 1;
+            int seqLen;
+            if (!ReadDerLength(der, ref pos, out seqLen)) return names;
+            int end = pos + seqLen;
+            if (end > der.Length) end = der.Length;
+            while (pos < end)
+            {
+                byte tag = der[pos];
+                pos++;
+                int len;
+                if (!ReadDerLength(der, ref pos, out len)) break;
+                if (len < 0 || pos + len > end) break;
+                if (tag == 0x82 && len > 0)
+                {
+                    var sb = new StringBuilder(len);
+                    bool ok = true;
+                    for (int i = 0; i < len; i++)
+                    {
+                        byte b = der[pos + i];
+                        if (b < 0x21 || b > 0x7E) { ok = false; break; }   // yalnizca yazdirilabilir ASCII
+                        sb.Append((char)b);
+                    }
+                    if (ok) names.Add(sb.ToString());
+                }
+                pos += len;
+            }
+            return names;
+        }
+
+        // DER uzunluk alani (kisa ya da en fazla 3 baytlik uzun bicim). pos uzunluktan sonraya ilerler.
+        private static bool ReadDerLength(byte[] d, ref int pos, out int len)
+        {
+            len = 0;
+            if (pos >= d.Length) return false;
+            int first = d[pos++];
+            if (first < 0x80) { len = first; return true; }
+            int count = first & 0x7F;
+            if (count == 0 || count > 3) return false;
+            if (pos + count > d.Length) return false;
+            for (int i = 0; i < count; i++) len = (len << 8) | d[pos++];
+            return true;
+        }
+
+        // Sertifikadaki SAN DNS adlari (uzanti yoksa bos liste -> ad denetimi gecemez).
+        public static List<string> SanDnsNamesOf(X509Certificate2 cert)
+        {
+            if (cert == null) return new List<string>();
+            foreach (X509Extension ext in cert.Extensions)
+            {
+                if (ext != null && ext.Oid != null && ext.Oid.Value == "2.5.29.17")
+                    return ParseSanDnsNames(ext.RawData);
+            }
+            return new List<string>();
         }
     }
 
@@ -172,15 +278,27 @@ namespace NewWRLDPI
                 outTcp.ReceiveTimeout = 30000; outTcp.SendTimeout = 30000;
 
                 bool certOk = false;
+                string nameError = null;
+                string expectHost = outHost;
                 var serverTls = new SslStream(outTcp.GetStream(), false, (s, cert, chain, errors) =>
                 {
-                    string issuer = cert != null ? new X509Certificate2(cert).Issuer : null;
+                    X509Certificate2 c2 = cert != null ? new X509Certificate2(cert) : null;
+                    string issuer = c2 != null ? c2.Issuer : null;
                     LastServerCertIssuer = issuer;
-                    // Bilerek SAHTE SNI gonderdigimiz icin ad uyusmazligi BEKLENIR; onu yok say.
-                    // Geri kalan her hata (zincir guvenilmez, sertifika yok) reddedilir, boylece
-                    // gercek public Roblox sertifikasi gecer ama FortiGate MITM'i gecemez.
+                    // Bilerek SAHTE SNI gonderdigimiz icin Windows'un ad uyusmazligi hatasi BEKLENIR;
+                    // onu yok sayariz ama adi kendimiz denetleriz (M12): SAN, gercek hedefi (outHost)
+                    // kapsamali. Geri kalan her hata (zincir guvenilmez, sertifika yok) reddedilir.
                     bool chainTrusted = (errors & ~SslPolicyErrors.RemoteCertificateNameMismatch) == SslPolicyErrors.None;
                     certOk = RelayPolicy.AcceptsServerCert(chainTrusted, issuer);
+                    if (certOk)
+                    {
+                        List<string> sans = RelayPolicy.SanDnsNamesOf(c2);
+                        if (!RelayPolicy.CertCoversHost(sans, expectHost))
+                        {
+                            certOk = false;
+                            nameError = "sertifika adı uyuşmuyor: " + (sans.Count > 0 ? string.Join(", ", sans.ToArray()) : "(SAN yok)");
+                        }
+                    }
                     return certOk;
                 });
                 string fakeSni = SniTools.FakeSni(outHost);
@@ -189,6 +307,7 @@ namespace NewWRLDPI
                 {
                     string reason;
                     if (certOk) reason = ex.Message;
+                    else if (nameError != null) reason = nameError;
                     else if (!string.IsNullOrEmpty(LastServerCertIssuer)) reason = "sertifika reddedildi: " + LastServerCertIssuer;
                     else reason = "el sıkışma başarısız (ağ/RST ya da motor karışması): " + ex.Message;
                     _log("relay: " + sni + " için sunucu TLS başarısız (" + reason + ").");

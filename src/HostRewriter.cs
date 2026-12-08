@@ -1,91 +1,141 @@
-// NewWRLDPI - Akis tabanli bayt desen degistirici (relay Host basligi yeniden yazma)
+// NewWRLDPI - Relay Host basligi yeniden yazici (istemci->sunucu, HTTP/1.x)
 //
 // Bazi Roblox adlari (orn. clientsettingscdn.roblox.com) CDN onunde (Akamai) durur;
 // relay'in sahte-SNI teknigi oraya ulasamaz. Ama AYNI icerik Roblox'un kendi edge'inde
 // (clientsettings.roblox.com, Host'a gore yonlendiren) vardir. Relay o adi edge'e yonlendirip
 // istemci->sunucu yonunde "Host: clientsettingscdn..." -> "Host: clientsettings..." cevirir.
 //
-// TLS relay'de sonlandirildigi icin bu katmanda HTTP duz metindir. Degistirme AKIS halinde,
-// TLS kayit sinirlarina yayilmis eslesmeleri de yakalayacak sekilde yapilir (sinirda kalan
-// olasi kismi eslesme bir sonraki parcaya kadar bekletilir).
+// TLS relay'de sonlandirildigi icin bu katmanda HTTP duz metindir. Yalnizca her istegin
+// BASLIK blogundaki (\r\n\r\n'e kadar) "Host:" satiri degistirilir; govde oldugu gibi gecer
+// (Content-Length bozulmaz, govde sonunda bayt bekletilmez). Ayni baglantidaki ardisik
+// istekler (keep-alive) Content-Length ile izlenir; chunked ya da cozulemeyen bir istekten
+// sonra baglantinin geri kalani degistirilmeden aktarilir.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace NewWRLDPI
 {
     internal sealed class HostRewriter
     {
-        private readonly byte[] _find;
-        private readonly byte[] _repl;
-        private byte[] _pending = new byte[0]; // sinirda kalan olasi kismi eslesme
+        private const int MaxHeaderBytes = 65536;
+
+        private readonly string _find;   // kucuk harf
+        private readonly string _repl;
+
+        private enum Mode { Header, Body, Passthrough }
+        private Mode _mode = Mode.Header;
+        private readonly List<byte> _header = new List<byte>();   // tamamlanmamis baslik blogu
+        private long _bodyLeft;                                    // Body kipinde kalan govde bayti
 
         public HostRewriter(string find, string repl)
         {
-            _find = Encoding.ASCII.GetBytes(find);
-            _repl = Encoding.ASCII.GetBytes(repl);
-            if (_find.Length == 0) throw new ArgumentException("find bos olamaz");
+            if (string.IsNullOrEmpty(find)) throw new ArgumentException("find bos olamaz");
+            _find = find.ToLowerInvariant();
+            _repl = repl ?? "";
         }
 
-        // Bir parcayi isle; simdi guvenle gonderilebilecek baytlari dondurur. Sondaki
-        // en fazla _find.Length-1 bayt, bir sonraki parcayla eslesmeyi tamamlayabilecegi
-        // icin bekletilebilir.
+        // Bir parcayi isle; simdi gonderilebilecek baytlari dondurur. Yalnizca henuz bitmemis
+        // baslik blogu bekletilir (istemci yaniti beklemeden once basligi zaten tamamlar).
         public byte[] Process(byte[] buf, int len)
         {
-            int n = _pending.Length + len;
-            byte[] data = new byte[n];
-            Array.Copy(_pending, 0, data, 0, _pending.Length);
-            Array.Copy(buf, 0, data, _pending.Length, len);
+            var outb = new List<byte>(len + 16);
+            if (buf == null || len <= 0) return outb.ToArray();
+            if (len > buf.Length) len = buf.Length;
 
-            int flen = _find.Length;
-
-            // Bekletilecek kuyruk: data'nin, _find'in bir ON-EKI olan en uzun son-eki (k < flen).
-            int hold = 0;
-            int maxK = Math.Min(flen - 1, n);
-            for (int k = maxK; k >= 1; k--)
-            {
-                if (RegionEquals(data, n - k, _find, 0, k)) { hold = k; break; }
-            }
-            int stop = n - hold;
-
-            var outb = new List<byte>(n);
             int i = 0;
-            while (i < stop)
+            while (i < len)
             {
-                if (i <= n - flen && RegionEquals(data, i, _find, 0, flen))
+                if (_mode == Mode.Passthrough)
                 {
-                    outb.AddRange(_repl);
-                    i += flen;
+                    for (; i < len; i++) outb.Add(buf[i]);
+                }
+                else if (_mode == Mode.Body)
+                {
+                    long take = Math.Min(_bodyLeft, (long)(len - i));
+                    for (long k = 0; k < take; k++) outb.Add(buf[i++]);
+                    _bodyLeft -= take;
+                    if (_bodyLeft <= 0) _mode = Mode.Header;
                 }
                 else
                 {
-                    outb.Add(data[i]);
-                    i++;
+                    _header.Add(buf[i++]);
+                    int n = _header.Count;
+                    if (n >= 4 && _header[n - 4] == 13 && _header[n - 3] == 10 && _header[n - 2] == 13 && _header[n - 1] == 10)
+                    {
+                        CompleteHeader(outb);
+                    }
+                    else if (n > MaxHeaderBytes)
+                    {
+                        // Asiri uzun / HTTP olmayan veri: dokunmadan gecir.
+                        outb.AddRange(_header);
+                        _header.Clear();
+                        _mode = Mode.Passthrough;
+                    }
                 }
             }
-
-            // Bekletilecek: islenmemis kalan baytlar [i, n). Bir eslesme bekletme sinirini (stop)
-            // asmis olabilir; o durumda i > stop olur ve asilmis baytlar zaten eslesmede tuketildigi
-            // icin pending'i stop'tan degil gercek i'den baslatmak sart (yoksa cift sayilir).
-            _pending = new byte[n - i];
-            Array.Copy(data, i, _pending, 0, _pending.Length);
             return outb.ToArray();
         }
 
-        // Akis sonunda bekletilen kuyrugu (eslesmeyen kismi eslesme) oldugu gibi dondur.
+        // Akis sonunda bekletilen (tamamlanmamis) baslik baytlarini oldugu gibi dondur.
         public byte[] Flush()
         {
-            byte[] r = _pending;
-            _pending = new byte[0];
+            byte[] r = _header.ToArray();
+            _header.Clear();
             return r;
         }
 
-        private static bool RegionEquals(byte[] a, int aOff, byte[] b, int bOff, int count)
+        private void CompleteHeader(List<byte> outb)
         {
-            if (aOff < 0 || aOff + count > a.Length) return false;
-            for (int i = 0; i < count; i++)
-                if (a[aOff + i] != b[bOff + i]) return false;
-            return true;
+            string text = Encoding.GetEncoding(28591).GetString(_header.ToArray()); // Latin-1: bayt = karakter
+            _header.Clear();
+
+            string[] lines = text.Split(new string[] { "\r\n" }, StringSplitOptions.None);
+            long contentLength = 0;
+            bool unknownBody = false;
+            var sb = new StringBuilder(text.Length + 8);
+            for (int li = 0; li < lines.Length; li++)
+            {
+                string line = lines[li];
+                int colon = line.IndexOf(':');
+                if (li > 0 && colon > 0)
+                {
+                    string name = line.Substring(0, colon).Trim().ToLowerInvariant();
+                    string value = line.Substring(colon + 1).Trim();
+                    if (name == "host")
+                    {
+                        string newValue = RewriteHostValue(value);
+                        if (newValue != null) line = line.Substring(0, colon) + ": " + newValue;
+                    }
+                    else if (name == "content-length")
+                    {
+                        long cl;
+                        if (long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out cl)) contentLength = cl;
+                        else unknownBody = true;
+                    }
+                    else if (name == "transfer-encoding")
+                    {
+                        unknownBody = true;   // chunked: govde sinirini izlemiyoruz
+                    }
+                }
+                sb.Append(line);
+                if (li < lines.Length - 1) sb.Append("\r\n");
+            }
+            outb.AddRange(Encoding.GetEncoding(28591).GetBytes(sb.ToString()));
+
+            if (unknownBody) _mode = Mode.Passthrough;
+            else if (contentLength > 0) { _mode = Mode.Body; _bodyLeft = contentLength; }
+            else _mode = Mode.Header;
+        }
+
+        // Host degeri hedef adsa (istege bagli :port ile) yeni degeri, degilse null dondurur.
+        private string RewriteHostValue(string value)
+        {
+            string low = value.ToLowerInvariant();
+            if (low == _find) return _repl;
+            if (low.StartsWith(_find + ":", StringComparison.Ordinal)) return _repl + value.Substring(_find.Length);
+            return null;
         }
     }
 }

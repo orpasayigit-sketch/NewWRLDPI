@@ -135,7 +135,9 @@ Roblox'a özel bir yol eklendi — **"Roblox erişimi (deneysel)"** onay kutusu 
   Windows güvenilen köke kurulur) ve `127.0.0.1:443`'te bir yerel aracı (relay) dinletir.
 - Roblox alan adları `hosts` dosyasında `127.0.0.1`'e yönlendirilir. Aracı, bağlantıyı yerelde
   karşılar, gerçek Roblox sunucusuna **sahte bir SNI** ile çıkar (güvenlik duvarı geçer), sunucunun
-  **gerçek** sertifikasını doğrular ve içeriği aktarır. Sunucu içeriği `Host` başlığına göre verir.
+  **gerçek** sertifikasını doğrular (zincir güvenilir olmalı ve sertifikadaki adlar gerçek Roblox
+  adını kapsamalı; uyuşmazsa bağlantı kesilir ve günlüğe "sertifika adı uyuşmuyor" yazılır) ve
+  içeriği aktarır. Sunucu içeriği `Host` başlığına göre verir.
 - **"Servisi kaldır"** bu kök sertifikayı ve `hosts` yönlendirmesini kaldırır. Aracı durursa
   yalnızca Roblox açılmaz; internetin geri kalanı etkilenmez (güvenli taraf).
 
