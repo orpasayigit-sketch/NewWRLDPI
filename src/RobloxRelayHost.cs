@@ -32,6 +32,7 @@ namespace NewWRLDPI
             try
             {
                 _ca = new CertAuthority();
+                _ca.Log = _log;
                 _ca.EnsureRoot();
             }
             catch (Exception ex)

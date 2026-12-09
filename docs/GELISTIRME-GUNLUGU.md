@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| U9 | Çözüldü | 2026-12-09 | U9: ProgramData klasorunu koru, guvenilmeyen pfx/yedegi reddet |
 | M12 (+ M11 v1.4.3 HostRewriter düzeltmesi) | Çözüldü | 2026-12-08 | M12: relay sunucu sertifikasini SAN adiyla esle |
 | M11 v1.4.3 (clientsettingscdn takma adı) | Kuruldu (proje sahibi, saha testi bekliyor) | 2026-12-07 | `6d3e6ba` |
 | M3 | Çözüldü (varsayılan kapalı, `auto_ttl=1`) | 2026-12-07 | M3: otomatik sahte paket TTL'i |
@@ -15,6 +16,65 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-09 — U9: korumalı %ProgramData%\NewWRLDPI (günlük ajan)
+
+**Madde:** U9 (Önerilen sıra 2). Önceki CI (`7a5f802`) başarılı; HAFTALIK-ANALIZ'de `gelistirme` için açık hata yok.
+
+**Ne değişti**
+- Yeni `src/ProtectedStore.cs`: saf `CheckAcl(ownerSid, aces)` (sahip Administrators/SYSTEM/TrustedInstaller
+  olmalı; bu üçü dışında herhangi bir SID'e yazma hakkı veren Allow kuralı — WriteData, AppendData,
+  DeleteChild, WRITE_DAC, WRITE_OWNER, GENERIC_WRITE/ALL — varsa güvenilmez; Deny ve InheritOnly kurallar
+  sayılmaz). `Inspect` (gerçek ACL'i okur), `Harden` (sahip = Administrators, devralma kapalı,
+  Admins+SYSTEM tam, isteğe bağlı Users okuma; sahip atanamazsa yalnızca DACL), `PrepareDir`
+  (oluştur + koru + denetle), `DiscardIfUntrusted` (güvenilmeyen dosyayı sil + günlüğe yaz), `DataDir`.
+- `src/CertAuthority.cs` `EnsureRoot`: önce `%ProgramData%\NewWRLDPI` (Users okur) ve `ca\` (yalnızca
+  yönetici) korunur; korunamazsa `IOException` (kök yüklenmez/kurulmaz, relay başlamaz). `root.pfx`
+  güvenilmezse silinir ve **hiç yüklenmez** (silinemese bile), yeni kök üretilir. Yazılan pfx/crt
+  `Harden` edilir; önceden bırakılmış `.crt` üzerine yazılmadan önce silinir. `InstallRoot` artık aynı
+  adlı ama farklı parmak izli kökleri güvenilen köklerden kaldırır (döndürdüğü sayı günlüğe yazılır).
+  `RestrictToAdmins` kaldırıldı (yerini `ProtectedStore.Harden` aldı). Yeni `Log` alanı;
+  `RobloxRelayHost.Start` bağlar.
+- `src/DnsHelper.cs`: `BackupPath` = `ProtectedStore.DataDir`. `LoadBackup(Action<string> log)`:
+  klasör korunamazsa yedek okunmaz; güvenilmeyen `dns-yedek.ini` (ve eski konumdaki yedek) yok sayılıp
+  silinir. `SaveBackup`: klasör korunamazsa ya da güvenilmeyen eski dosya silinemezse hata → DNS
+  değiştirilmez (mevcut yol). `RecoverIfBroken` her girişte `LoadBackup(log)` çağırıp uyarıyı günlüğe yazar.
+- `src/DnsBackup.cs`: `IsValidServer` (yalnızca IP karakterleri, doğru aile, IPv4 tam 4 parça),
+  `IsSafeIfaceName` (`"`/denetim karakteri yok, ≤256), `AllValidServers`. `RestorePlan`: güvensiz adlı
+  arayüz atlanır; geçersiz girdisi olan aile DHCP'ye döner → `netsh` argümanına yalnızca IP girer.
+- Testler: `tests/ProtectedStoreTests.cs` (7), `tests/DnsBackupTests.cs` +4; `test.ps1` listesine `ProtectedStore.cs`.
+- README: DNS yedeği ve Roblox kök sertifika paragraflarına koruma notu.
+
+**Yeni ayar:** yok (güvenlik düzeltmesi, doğrudan etkin).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (`src/*.cs`, WinForms/Drawing/ServiceProcess/Core)
+ve testler derlendi. 202 test: 191 geçti, 7 atlandı (WinDivert.dll yok), 4 başarısız (CertAuthority,
+mono'da `PlatformNotSupportedException`; önceden de aynı). Yeni 11 testin tümü geçti. ACL kodu
+(`Inspect`/`Harden`) Linux'ta çalıştırılamadı; yalnızca derlendi.
+
+**Windows'ta test**
+1. `powershell -ExecutionPolicy Bypass -File test.ps1` → tümü geçmeli.
+2. Programı yönetici olarak açın; `icacls "%ProgramData%\NewWRLDPI"` → sahibi/izinler: yalnızca
+   `BUILTIN\Administrators` ve `NT AUTHORITY\SYSTEM` (F), `BUILTIN\Users` (RX); `(I)` devralma yok.
+   `icacls "%ProgramData%\NewWRLDPI\ca"` → yalnızca Administrators + SYSTEM.
+3. Engelli bir siteyle DNS değiştirin (Otomatik/Windows DoH) ve "DNS'i geri al" deyin → önceki ayar geri gelmeli.
+4. Olumsuz test (DNS): yönetici olmayan bir hesapla (ya da `icacls dns-yedek.ini /grant Users:M`
+   ile izin verip) `dns-yedek.ini` oluşturun/değiştirin; programı açınca günlükte
+   `Güvenlik: DNS yedeği (…) yok sayıldı: yönetici olmayan hesaba yazma izni var` görünmeli, dosya silinmeli.
+5. Olumsuz test (CA): `roblox_relay=1` ile bir kez çalıştırın, durdurun; `icacls "%ProgramData%\NewWRLDPI\ca\root.pfx" /grant Users:M`
+   verin, tekrar başlatın → günlükte `Güvenlik: önceden bırakılmış kök sertifika anahtarı … yok sayıldı` ve
+   `… eski/yabancı NewWRLDPI kökü vardı; kaldırıldı` görünmeli; `certlm.msc` → Güvenilen Kök'te tek bir
+   "NewWRLDPI Local Root" kalmalı; `https://www.roblox.com` açılmalı.
+6. Servis modunda (`--install`) aynı akış: EventLog'da hata olmamalı, Roblox açılmalı.
+
+**Riskler / kalan iş:** Var olan kurulumlarda klasör ilk açılışta yeniden izinlendirilir (devralınan
+Users-oluşturma hakkı kalkar). Sahip `Administrators` yapılamazsa (ör. önceden yabancı bir hesabın
+oluşturduğu ve yöneticiye izin vermeyen klasör) DNS değiştirilmez ve Roblox erişimi başlamaz — günlükte
+neden yazılır; elle `takeown /f "%ProgramData%\NewWRLDPI" /a /r` gerekir. Kök yeniden üretildiyse Firefox/Zen'e
+elle aktarılmış eski `.crt` yeniden aktarılmalı. IPv6 yedeğinde `%kapsam` içeren adresler artık geçersiz
+sayılır (o arayüzün IPv6 DNS'i DHCP'ye döner). U11 (kapatınca kökü kaldırma, Name Constraints) ayrı madde.
 
 ---
 

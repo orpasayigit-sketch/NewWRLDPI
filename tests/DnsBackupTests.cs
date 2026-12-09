@@ -20,6 +20,10 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("DnsBackup.RestorePlan: bizim sunucularimiz asla statik geri yuklenmez", RestorePlanOurs);
             TestRunner.Add("DnsBackup.RestorePlan: yedek yoksa acik arayuzler dhcp", RestorePlanNoBackup);
             TestRunner.Add("DnsBackup.RestorePlan: yedekte olmayan acik arayuze dokunulmaz", RestorePlanUntouched);
+            TestRunner.Add("DnsBackup.IsValidServer: yalnizca dogru aileden tam IP", ValidServer);
+            TestRunner.Add("DnsBackup.IsSafeIfaceName: tirnak / denetim karakteri reddedilir", SafeIfaceName);
+            TestRunner.Add("DnsBackup.RestorePlan: gecersiz sunucu girdisi -> o aile DHCP", RestorePlanInvalidServer);
+            TestRunner.Add("DnsBackup.RestorePlan: tirnakli arayuz adi atlanir", RestorePlanUnsafeName);
         }
 
         private static void NormalizeOurs()
@@ -170,6 +174,55 @@ namespace NewWRLDPI.Tests
             f.Interfaces.Add(new DnsIfaceBackup { Name = "Kablosuz Ağ Bağlantısı 2", Guid = "{C}", V4 = "dhcp", V6 = "dhcp" });
             var g = DnsBackupFile.Parse(f.Serialize());
             Assert.Equal("Kablosuz Ağ Bağlantısı 2", g.Interfaces[0].Name, "ad korunur");
+        }
+
+        private static void ValidServer()
+        {
+            Assert.True(DnsBackup.IsValidServer("10.0.0.2", false), "v4");
+            Assert.True(DnsBackup.IsValidServer("fd00::1", true), "v6");
+            Assert.True(DnsBackup.IsValidServer("2606:4700:4700::1111", true), "v6 uzun");
+            Assert.False(DnsBackup.IsValidServer("fd00::1", false), "v6 adres v4 listesinde");
+            Assert.False(DnsBackup.IsValidServer("10.0.0.2", true), "v4 adres v6 listesinde");
+            Assert.False(DnsBackup.IsValidServer("1", false), "kisaltilmis v4");
+            Assert.False(DnsBackup.IsValidServer("1.2.3", false), "uc parcali v4");
+            Assert.False(DnsBackup.IsValidServer("1.2.3.4 & calc", false), "komut eki");
+            Assert.False(DnsBackup.IsValidServer("1.2.3.4\"", false), "tirnak");
+            Assert.False(DnsBackup.IsValidServer("evil.com", false), "alan adi");
+            Assert.False(DnsBackup.IsValidServer("fe80::1%12", true), "kapsam kimligi");
+            Assert.False(DnsBackup.IsValidServer("", false), "bos");
+            Assert.False(DnsBackup.IsValidServer(null, false), "null");
+        }
+
+        private static void SafeIfaceName()
+        {
+            Assert.True(DnsBackup.IsSafeIfaceName("Wi-Fi"), "basit");
+            Assert.True(DnsBackup.IsSafeIfaceName("Yerel Ağ Bağlantısı 2"), "bosluk + Turkce");
+            Assert.False(DnsBackup.IsSafeIfaceName("Wi-Fi\" static 6.6.6.6 primary"), "tirnak");
+            Assert.False(DnsBackup.IsSafeIfaceName("a\nb"), "satir sonu");
+            Assert.False(DnsBackup.IsSafeIfaceName(""), "bos");
+            Assert.False(DnsBackup.IsSafeIfaceName(null), "null");
+            Assert.False(DnsBackup.IsSafeIfaceName(new string('a', 300)), "cok uzun");
+        }
+
+        private static void RestorePlanInvalidServer()
+        {
+            var b = new DnsBackupFile();
+            b.Interfaces.Add(new DnsIfaceBackup { Name = "Ethernet", Guid = "{B}", V4 = "10.0.0.2,evil", V6 = "fd00::1" });
+            var plan = DnsBackup.RestorePlan(b, Up("Ethernet", "{B}"));
+            Assert.Equal(1, plan.Count, "bir adim");
+            Assert.Null(plan[0].V4, "gecersiz girdili v4 -> DHCP");
+            Assert.NotNull(plan[0].V6, "gecerli v6 korunur");
+            Assert.Equal("fd00::1", plan[0].V6[0], "v6 statik");
+        }
+
+        private static void RestorePlanUnsafeName()
+        {
+            var b = new DnsBackupFile();
+            b.Interfaces.Add(new DnsIfaceBackup { Name = "x\" static 6.6.6.6 \"", Guid = "", V4 = "10.0.0.2", V6 = "dhcp" });
+            b.Interfaces.Add(new DnsIfaceBackup { Name = "Ethernet", Guid = "", V4 = "10.0.0.3", V6 = "dhcp" });
+            var plan = DnsBackup.RestorePlan(b, Up("Ethernet", "{B}"));
+            Assert.Equal(1, plan.Count, "tirnakli ad atlanir");
+            Assert.Equal("Ethernet", plan[0].Name, "gecerli ad kalir");
         }
     }
 }

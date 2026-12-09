@@ -180,16 +180,11 @@ namespace NewWRLDPI
         // Yedek makine capinda tek yerde durur: GUI (indirilenler), servis
         // (%ProgramFiles%) ve komut satiri ayni dosyayi gorur. Eski surumun exe
         // yanina yazdigi yedek varsa ilk okumada buraya tasinir.
+        // U9: klasor korumali (ProtectedStore); yonetici olmayan bir hesabin birakabildigi
+        // ya da degistirebildigi yedek dosyasina guvenilmez (geri alma netsh ile uygulanir).
         public static string BackupPath
         {
-            get
-            {
-                string pd = null;
-                try { pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData); } catch { }
-                if (string.IsNullOrEmpty(pd)) pd = Environment.GetEnvironmentVariable("ProgramData");
-                if (string.IsNullOrEmpty(pd)) return LegacyBackupPath;
-                return Path.Combine(Path.Combine(pd, DnsBackup.ProgramDataDir), DnsBackup.FileName);
-            }
+            get { return Path.Combine(ProtectedStore.DataDir, DnsBackup.FileName); }
         }
 
         public static string LegacyBackupPath
@@ -199,10 +194,27 @@ namespace NewWRLDPI
 
         public static DnsBackupFile LoadBackup()
         {
-            var b = DnsBackup.Load(BackupPath);
+            return LoadBackup(null);
+        }
+
+        // Guvenilmeyen yedek (sahibi yonetici degil / baskasi yazabiliyor) yok sayilip
+        // silinir; klasor korunamiyorsa yedek hic okunmaz (null = DHCP'ye geri alma).
+        public static DnsBackupFile LoadBackup(Action<string> log)
+        {
+            string reason;
+            if (!ProtectedStore.PrepareDir(ProtectedStore.DataDir, true, out reason))
+            {
+                if (log != null && File.Exists(BackupPath))
+                    log("Güvenlik: DNS yedeği okunmadı; " + ProtectedStore.DataDir + " korunamadı: " + reason);
+                return null;
+            }
+            DnsBackupFile b = null;
+            if (!ProtectedStore.DiscardIfUntrusted(BackupPath, "DNS yedeği", log))
+                b = DnsBackup.Load(BackupPath);
             if (b != null) return b;
             string legacy = LegacyBackupPath;
             if (string.Equals(legacy, BackupPath, StringComparison.OrdinalIgnoreCase)) return null;
+            if (ProtectedStore.DiscardIfUntrusted(legacy, "eski konumdaki DNS yedeği", log)) return null;
             b = DnsBackup.Load(legacy);
             if (b != null)
             {
@@ -211,11 +223,18 @@ namespace NewWRLDPI
             return b;
         }
 
+        // Korumali klasore yaz. Onceden birakilmis (yazilabilir) dosyanin uzerine yazmak
+        // onun izinlerini korur; bu yuzden guvenilmeyen dosya once silinir, yazilan dosya
+        // korunur. Klasor korunamazsa IOException: cagiran DNS'i degistirmez.
         private static void SaveBackup(DnsBackupFile f)
         {
-            string dir = Path.GetDirectoryName(BackupPath);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            string reason;
+            if (!ProtectedStore.PrepareDir(ProtectedStore.DataDir, true, out reason))
+                throw new IOException("korumalı veri klasörü hazırlanamadı: " + reason);
+            if (ProtectedStore.DiscardIfUntrusted(BackupPath, "DNS yedeği", null) && File.Exists(BackupPath))
+                throw new IOException("güvenilmeyen DNS yedeği silinemedi");
             DnsBackup.Save(f, BackupPath);
+            ProtectedStore.Harden(BackupPath, false, true);
         }
 
         private const int ProbeTimeoutMs = 3000;
@@ -356,6 +375,8 @@ namespace NewWRLDPI
             {
                 lock (_sync)
                 {
+                    // Her giris noktasinda: guvenilmeyen yedek varsa günlüğe yaz ve sil (U9).
+                    try { LoadBackup(log); } catch { }
                     var cur = DnsBackup.CurrentV4Servers();
                     if (!DnsBackup.IsOurs(cur)) return false;
 

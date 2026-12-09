@@ -2,17 +2,15 @@
 //
 // Relay, istemciye (tarayici/oyun) Roblox adlari icin sertifika sunar; bunlar yerel
 // bir kök CA ile imzalanir. Kök CA yalnizca BU makinede uretilir, ozel anahtari
-// %ProgramData%\NewWRLDPI\ca\ altinda (yalnizca yoneticiler yazabilir) saklanir ve
+// %ProgramData%\NewWRLDPI\ca\ altinda (yalnizca yoneticiler; bkz. ProtectedStore) saklanir ve
 // Windows LocalMachine "Guvenilen Kok" deposuna kurulur. "Servisi kaldir" kaldirir.
 //
 // MakeRoot/MakeLeaf saftir (test edilir); depolama/depo islemleri incedir.
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Security.Principal;
 
 namespace NewWRLDPI
 {
@@ -67,11 +65,7 @@ namespace NewWRLDPI
         {
             get
             {
-                string pd = null;
-                try { pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData); } catch { }
-                if (string.IsNullOrEmpty(pd)) pd = Environment.GetEnvironmentVariable("ProgramData");
-                if (string.IsNullOrEmpty(pd)) pd = AppConfig.AppContextDir();
-                return Path.Combine(Path.Combine(pd, "NewWRLDPI"), "ca");
+                return Path.Combine(ProtectedStore.DataDir, "ca");
             }
         }
 
@@ -88,13 +82,35 @@ namespace NewWRLDPI
             }
         }
 
+        // Uyari satirlari (guvenilmeyen dosya, eski kök kaldirildi); RobloxRelayHost baglar.
+        public Action<string> Log;
+
+        private void Warn(string msg)
+        {
+            var l = Log;
+            if (l != null) { try { l(msg); } catch { } }
+        }
+
         // Kök CA'yi yukle (yoksa uret+kaydet) ve Windows guvenilen kok deposuna kur.
+        // U9: %ProgramData%\NewWRLDPI korumali DACL ile hazirlanir; root.pfx yalnizca sahibi
+        // Administrators/SYSTEM ise ve yonetici olmayan hesaba yazma izni yoksa okunur. Aksi
+        // halde (yonetici olmayan biri onceden kendi CA'sini birakmis olabilir) silinir ve yeni
+        // kök uretilir. Klasor korunamazsa kök hic yuklenmez/kurulmaz (IOException).
         public X509Certificate2 EnsureRoot()
         {
             lock (_gate)
             {
                 if (_root != null) return _root;
-                if (File.Exists(RootPfxPath))
+                string reason;
+                if (!ProtectedStore.PrepareDir(ProtectedStore.DataDir, true, out reason))
+                    throw new IOException("korumalı veri klasörü hazırlanamadı (" + ProtectedStore.DataDir + "): " + reason);
+                // ca\ yalnizca Yoneticiler + SYSTEM (Users okuyamaz): ozel anahtar burada.
+                if (!ProtectedStore.PrepareDir(CaDir, false, out reason))
+                    throw new IOException("kök sertifika klasörü korunamadı (" + CaDir + "): " + reason);
+
+                // Guvenilmeyen dosya silinemese bile ASLA yuklenmez.
+                bool untrusted = ProtectedStore.DiscardIfUntrusted(RootPfxPath, "önceden bırakılmış kök sertifika anahtarı", Warn);
+                if (!untrusted && File.Exists(RootPfxPath))
                 {
                     try { _root = new X509Certificate2(File.ReadAllBytes(RootPfxPath), (string)null, X509KeyStorageFlags.Exportable | X509KeyStorageFlags.MachineKeySet); }
                     catch { _root = null; }
@@ -104,23 +120,33 @@ namespace NewWRLDPI
                     _root = MakeRoot();
                     try
                     {
-                        if (!Directory.Exists(CaDir)) Directory.CreateDirectory(CaDir);
-                        // Önce yaz, SONRA kisitla: dizini admin-only yapmadan once yazilmali,
-                        // yoksa yazan surec (yonetici degilse) kendi erisimini kaybedip yazamaz.
                         // Özel anahtar dosyasi yalnizca Yoneticiler + SYSTEM okuyabilsin: kök
                         // LocalMachine güvenilen köke kurulduğu icin, pfx herkesce okunabilir
                         // kalirsa yetkisiz bir yerel kullanici anahtari alip tüm HTTPS'i MITM edebilir.
                         File.WriteAllBytes(RootPfxPath, _root.Export(X509ContentType.Pfx));
-                        RestrictToAdmins(RootPfxPath, false);
-                        RestrictToAdmins(CaDir, true);
+                        ProtectedStore.Harden(RootPfxPath, false, false);
                     }
                     catch { }
                 }
                 // Yonetici degilsek (ya da depo erisilemezse) kurulum basarisiz olabilir;
                 // relay yine de calisir (uretimde servis/yonetici kurar).
-                try { InstallRoot(_root); } catch { }
+                try
+                {
+                    int stale = InstallRoot(_root);
+                    if (stale > 0)
+                        Warn("Güvenlik: güvenilen köklerde aynı adlı başka " + stale + " eski/yabancı NewWRLDPI kökü vardı; kaldırıldı.");
+                }
+                catch { }
                 // Genel sertifikayi okunabilir .crt olarak yaz (Firefox/Zen elle aktarim).
-                try { File.WriteAllBytes(RootCerPath, _root.Export(X509ContentType.Cert)); } catch { }
+                // Onceden birakilmis (yazilabilir) bir dosyanin uzerine yazmak izinlerini korur;
+                // kullanici sonradan degistirilmis bir .crt'yi tarayicisina aktarmasin diye once silinir.
+                try
+                {
+                    ProtectedStore.DiscardIfUntrusted(RootCerPath, "kök sertifika (.crt) dosyası", Warn);
+                    File.WriteAllBytes(RootCerPath, _root.Export(X509ContentType.Cert));
+                    ProtectedStore.Harden(RootCerPath, false, true);
+                }
+                catch { }
                 return _root;
             }
         }
@@ -174,46 +200,27 @@ namespace NewWRLDPI
             try { c.Reset(); } catch { }
         }
 
-        // Yol icin DACL'i yalnizca Yoneticiler + SYSTEM olacak sekilde ayarlar (devralma kapali).
-        // Dosyayi/dizini olusturan surec sahibi oldugu icin DACL'i yonetici olmadan da degistirebilir.
-        private static void RestrictToAdmins(string path, bool isDir)
+        // Kökü LocalMachine guvenilen köke kurar. Ayni ada sahip ama farkli parmak izli
+        // kökler (eski uretim ya da onceden birakilmis yabanci pfx'ten kurulmus) kaldirilir;
+        // kaldirilan sayisi doner.
+        public static int InstallRoot(X509Certificate2 root)
         {
-            try
-            {
-                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-                var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-                if (isDir)
-                {
-                    var di = new DirectoryInfo(path);
-                    var sec = new DirectorySecurity();
-                    sec.SetAccessRuleProtection(true, false); // devralmayi kaldir, mevcut kurallari kopyalama
-                    var inh = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-                    sec.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, inh, PropagationFlags.None, AccessControlType.Allow));
-                    sec.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, inh, PropagationFlags.None, AccessControlType.Allow));
-                    di.SetAccessControl(sec);
-                }
-                else
-                {
-                    var fi = new FileInfo(path);
-                    var sec = new FileSecurity();
-                    sec.SetAccessRuleProtection(true, false);
-                    sec.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow));
-                    sec.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, AccessControlType.Allow));
-                    fi.SetAccessControl(sec);
-                }
-            }
-            catch { }
-        }
-
-        public static void InstallRoot(X509Certificate2 root)
-        {
+            int removed = 0;
             var store = new X509Store(StoreName.Root, StoreLocation.LocalMachine);
             try
             {
                 store.Open(OpenFlags.ReadWrite);
                 bool found = false;
+                var stale = new List<X509Certificate2>();
                 foreach (var c in store.Certificates)
+                {
                     if (c.Thumbprint == root.Thumbprint) found = true;
+                    else if (c.Subject.IndexOf("NewWRLDPI Local Root", StringComparison.OrdinalIgnoreCase) >= 0) stale.Add(c);
+                }
+                foreach (var c in stale)
+                {
+                    try { store.Remove(c); removed++; } catch { }
+                }
                 if (!found)
                 {
                     // Depoya yalnizca ortak anahtar (ozel anahtar dosyada kalir).
@@ -221,6 +228,7 @@ namespace NewWRLDPI
                 }
             }
             finally { store.Close(); }
+            return removed;
         }
 
         // "Servisi kaldir" cagirir: kökü depodan sil ve dosyalari temizle.

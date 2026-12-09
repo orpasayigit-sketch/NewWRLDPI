@@ -90,7 +90,10 @@ v1.3.0'dan itibaren program **DNS'i değiştirmeden önce sınar; sınama geçme
   `%ProgramData%\NewWRLDPI\dns-yedek.ini` dosyasına yazılır (arayüz, servis ve komut satırı aynı
   yedeği görür). Programın kendi yazdığı sunucular (1.1.1.1 vb.) asla "orijinal ayar" diye
   kaydedilmez. Yedek yazılamazsa DNS değiştirilmez. **"DNS'i geri al"** / `--reset-dns` bu
-  yedeği geri yükler.
+  yedeği geri yükler. `%ProgramData%\NewWRLDPI` klasörü yalnızca yöneticilerin yazabileceği
+  şekilde korunur; yönetici olmayan bir hesabın bıraktığı ya da değiştirebildiği yedek dosyası
+  yok sayılıp silinir (günlükte `Güvenlik: DNS yedeği … yok sayıldı` satırı) ve yedekteki adresler
+  yalnızca geçerli IP ise geri yüklenir.
 - **Kurtarma:** Program açılırken (arayüz, arka plan, servis) önceki çalıştırmadan bozuk DNS
   kaldığını görürse (bizim yazdığımız sunucular var ama ad çözülmüyor) yedeği kendiliğinden geri
   yükler: `Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı`. Yedek yoksa (v1.2 ve
@@ -132,7 +135,10 @@ Roblox'a özel bir yol eklendi — **"Roblox erişimi (deneysel)"** onay kutusu 
 `config.ini` → `roblox_relay=1`):
 
 - Program bu makinede yerel bir **kök sertifika** oluşturur (`%ProgramData%\NewWRLDPI\ca`,
-  Windows güvenilen köke kurulur) ve `127.0.0.1:443`'te bir yerel aracı (relay) dinletir.
+  yalnızca yöneticiler ve SYSTEM erişebilir; Windows güvenilen köke kurulur) ve `127.0.0.1:443`'te
+  bir yerel aracı (relay) dinletir. Bu klasörde sahibi yönetici olmayan ya da başkasının
+  yazabildiği bir anahtar dosyası bulunursa kullanılmaz, silinir ve yeni kök üretilir; aynı adlı
+  eski kökler güvenilen köklerden kaldırılır.
 - Roblox alan adları `hosts` dosyasında `127.0.0.1`'e yönlendirilir. Aracı, bağlantıyı yerelde
   karşılar, gerçek Roblox sunucusuna **sahte bir SNI** ile çıkar (güvenlik duvarı geçer), sunucunun
   **gerçek** sertifikasını doğrular (zincir güvenilir olmalı ve sertifikadaki adlar gerçek Roblox

@@ -99,6 +99,7 @@ namespace NewWRLDPI.Tests
             HostRewriterTests.Register();
             RelayRouteTests.Register();
             AutoTtlTests.Register();
+            ProtectedStoreTests.Register();
 
             int passed = 0, failed = 0, skipped = 0;
             foreach (var t in _tests)

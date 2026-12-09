@@ -8,7 +8,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Text;
 using Microsoft.Win32;
 
@@ -225,7 +227,8 @@ namespace NewWRLDPI
             if (backup == null)
             {
                 if (upIfaces != null)
-                    foreach (var u in upIfaces) plan.Add(new RestoreStep { Name = u.Key, Guid = u.Value });
+                    foreach (var u in upIfaces)
+                        if (IsSafeIfaceName(u.Key)) plan.Add(new RestoreStep { Name = u.Key, Guid = u.Value });
                 return plan;
             }
             foreach (var b in backup.Interfaces)
@@ -234,14 +237,50 @@ namespace NewWRLDPI
                 if (upIfaces != null && !string.IsNullOrEmpty(b.Guid))
                     foreach (var u in upIfaces)
                         if (string.Equals(u.Value, b.Guid, StringComparison.OrdinalIgnoreCase)) { s.Name = u.Key; break; }
-                if (string.IsNullOrEmpty(s.Name)) continue;
+                if (!IsSafeIfaceName(s.Name)) continue;
                 string[] v4 = b.V4Servers();
                 string[] v6 = b.V6Servers();
-                s.V4 = (v4.Length == 0 || IsOurs(v4)) ? null : v4;
-                s.V6 = (v6.Length == 0 || IsOurs(v6)) ? null : v6;
+                // Gecersiz bir girdi varsa (bozuk/degistirilmis yedek) o aile DHCP'ye doner:
+                // netsh argumanina IP adresinden baska hicbir sey girmez.
+                s.V4 = (v4.Length == 0 || IsOurs(v4) || !AllValidServers(v4, false)) ? null : v4;
+                s.V6 = (v6.Length == 0 || IsOurs(v6) || !AllValidServers(v6, true)) ? null : v6;
                 plan.Add(s);
             }
             return plan;
+        }
+
+        // netsh "name=\"...\"" argumanina guvenle girebilecek arayuz adi: bos degil,
+        // tirnak ve denetim karakteri yok, makul uzunlukta (U9).
+        public static bool IsSafeIfaceName(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name.Length > 256) return false;
+            foreach (char c in name)
+                if (c == '"' || c < 0x20 || c == 0x7F) return false;
+            return true;
+        }
+
+        // Tek bir DNS sunucu girdisi: yalnizca IP karakterleri ve dogru aileden gecerli adres.
+        // IPv4 tam dort parcali olmali ("1" ya da "1.2.3" gibi kisaltmalar reddedilir).
+        public static bool IsValidServer(string s, bool v6)
+        {
+            if (string.IsNullOrEmpty(s) || s.Length > 45) return false;
+            foreach (char c in s)
+            {
+                bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '.' || c == ':';
+                if (!ok) return false;
+            }
+            IPAddress ip;
+            if (!IPAddress.TryParse(s, out ip)) return false;
+            if (v6) return ip.AddressFamily == AddressFamily.InterNetworkV6;
+            return ip.AddressFamily == AddressFamily.InterNetwork && s.Split('.').Length == 4;
+        }
+
+        public static bool AllValidServers(string[] servers, bool v6)
+        {
+            if (servers == null) return false;
+            foreach (string s in servers)
+                if (!IsValidServer(s, v6)) return false;
+            return true;
         }
 
         public static DnsBackupFile Load(string path)
