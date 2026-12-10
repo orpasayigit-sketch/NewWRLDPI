@@ -3,7 +3,8 @@
 // Relay, istemciye (tarayici/oyun) Roblox adlari icin sertifika sunar; bunlar yerel
 // bir kök CA ile imzalanir. Kök CA yalnizca BU makinede uretilir, ozel anahtari
 // %ProgramData%\NewWRLDPI\ca\ altinda (yalnizca yoneticiler; bkz. ProtectedStore) saklanir ve
-// Windows LocalMachine "Guvenilen Kok" deposuna kurulur. "Servisi kaldir" kaldirir.
+// Windows LocalMachine "Guvenilen Kok" deposuna kurulur. "Servisi kaldir" ve relay kapali
+// baslatma (RobloxRelayHost.RecoverIfBroken) kaldirir. Kök ad kisitlamalidir (yalnizca roblox.com).
 //
 // MakeRoot/MakeLeaf saftir (test edilir); depolama/depo islemleri incedir.
 using System;
@@ -34,7 +35,79 @@ namespace NewWRLDPI
             req.CertificateExtensions.Add(new X509KeyUsageExtension(
                 X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign | X509KeyUsageFlags.DigitalSignature, true));
             req.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(req.PublicKey, false));
+            // U11: ad kisitlamasi (kritik). Anahtar sizsa bile kök yalnizca *.roblox.com icin
+            // gecerli sertifika imzalayabilir; IP adresli sertifikalar tamamen dislanir.
+            req.CertificateExtensions.Add(new X509Extension(new Oid(NameConstraintsOid), BuildNameConstraints(PermittedDnsNames), true));
             return req.CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddYears(5));
+        }
+
+        // ---- U11: X.509 Name Constraints (RFC 5280 4.2.1.10) ----
+
+        public const string NameConstraintsOid = "2.5.29.30";
+
+        // Relay'in yaprak urettigi tum adlar (HostsFile.DefaultHosts) bu alt agacin altinda.
+        // "roblox.com" kisitlamasi roblox.com'un kendisini ve tum alt adlarini kapsar.
+        public static readonly string[] PermittedDnsNames = new string[] { "roblox.com" };
+
+        // NameConstraints ::= SEQUENCE {
+        //   permittedSubtrees [0] SEQUENCE OF GeneralSubtree   -- her ad icin dNSName [2]
+        //   excludedSubtrees  [1] SEQUENCE OF GeneralSubtree } -- iPAddress [7] 0.0.0.0/0 ve ::/0
+        // GeneralSubtree ::= SEQUENCE { base GeneralName }  (minimum varsayilan 0, maximum yok)
+        // Saf DER kodlayici (.NET Framework'te hazir bir kurucu yok).
+        public static byte[] BuildNameConstraints(string[] dnsNames)
+        {
+            if (dnsNames == null || dnsNames.Length == 0)
+                throw new ArgumentException("en az bir DNS adi gerekli");
+            var permitted = new List<byte>();
+            foreach (string n in dnsNames)
+            {
+                if (string.IsNullOrEmpty(n)) throw new ArgumentException("bos DNS adi");
+                foreach (char ch in n)
+                    if (ch < 0x21 || ch > 0x7E) throw new ArgumentException("DNS adi ASCII olmali: " + n);
+                byte[] ascii = System.Text.Encoding.ASCII.GetBytes(n.ToLowerInvariant());
+                permitted.AddRange(DerTlv(0x30, DerTlv(0x82, ascii)));
+            }
+            var excluded = new List<byte>();
+            excluded.AddRange(DerTlv(0x30, DerTlv(0x87, new byte[8])));   // 0.0.0.0 / 0.0.0.0
+            excluded.AddRange(DerTlv(0x30, DerTlv(0x87, new byte[32])));  // :: / ::
+            var body = new List<byte>();
+            body.AddRange(DerTlv(0xA0, permitted.ToArray()));
+            body.AddRange(DerTlv(0xA1, excluded.ToArray()));
+            return DerTlv(0x30, body.ToArray());
+        }
+
+        // Tek DER oge: etiket + uzunluk (kisa ya da 1-2 baytlik uzun bicim) + icerik.
+        internal static byte[] DerTlv(byte tag, byte[] content)
+        {
+            int len = content == null ? 0 : content.Length;
+            if (len > 0xFFFF) throw new ArgumentException("DER icerigi cok uzun");
+            int hdr = len < 0x80 ? 2 : (len <= 0xFF ? 3 : 4);
+            byte[] r = new byte[hdr + len];
+            r[0] = tag;
+            if (len < 0x80) r[1] = (byte)len;
+            else if (len <= 0xFF) { r[1] = 0x81; r[2] = (byte)len; }
+            else { r[1] = 0x82; r[2] = (byte)(len >> 8); r[3] = (byte)(len & 0xFF); }
+            if (len > 0) Buffer.BlockCopy(content, 0, r, hdr, len);
+            return r;
+        }
+
+        // Kök beklenen (bu surumun urettigi) ad kisitlamasini tasiyor mu? Tasimiyorsa
+        // (U11 oncesi uretilmis kisitlamasiz kök) EnsureRoot onu atip yenisini uretir.
+        public static bool HasExpectedNameConstraints(X509Certificate2 c)
+        {
+            if (c == null) return false;
+            byte[] want = BuildNameConstraints(PermittedDnsNames);
+            foreach (X509Extension ext in c.Extensions)
+            {
+                if (ext.Oid == null || ext.Oid.Value != NameConstraintsOid) continue;
+                if (!ext.Critical) return false;
+                byte[] raw = ext.RawData;
+                if (raw == null || raw.Length != want.Length) return false;
+                for (int i = 0; i < raw.Length; i++)
+                    if (raw[i] != want[i]) return false;
+                return true;
+            }
+            return false;
         }
 
         public static X509Certificate2 MakeLeaf(X509Certificate2 root, string host)
@@ -114,6 +187,15 @@ namespace NewWRLDPI
                 {
                     try { _root = new X509Certificate2(File.ReadAllBytes(RootPfxPath), (string)null, X509KeyStorageFlags.Exportable | X509KeyStorageFlags.MachineKeySet); }
                     catch { _root = null; }
+                    // U11: ad kisitlamasiz eski kök bir kez yenilenir (anahtari ve dosyasi silinir;
+                    // asagidaki InstallRoot ayni adli eski kökü guvenilen koklerden kaldirir).
+                    if (_root != null && !HasExpectedNameConstraints(_root))
+                    {
+                        Warn("Güvenlik: eski kök sertifika ad kısıtlamasız; yalnızca roblox.com için geçerli yeni kök üretiliyor.");
+                        DeleteKey(_root);
+                        _root = null;
+                        try { File.Delete(RootPfxPath); } catch { }
+                    }
                 }
                 if (_root == null)
                 {

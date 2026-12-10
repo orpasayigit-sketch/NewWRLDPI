@@ -5,6 +5,8 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| U11 | Çözüldü | 2026-12-10 | U11: relay kapaliyken kok CA'yi kaldir, kok ad kisitlamali |
+| K7 | Atlandı (yalnızca `release.yml` değişikliği; günlük ajana yasak) | 2026-12-10 | — |
 | U9 | Çözüldü | 2026-12-09 | U9: ProgramData klasorunu koru, guvenilmeyen pfx/yedegi reddet |
 | M12 (+ M11 v1.4.3 HostRewriter düzeltmesi) | Çözüldü | 2026-12-08 | M12: relay sunucu sertifikasini SAN adiyla esle |
 | M11 v1.4.3 (clientsettingscdn takma adı) | Kuruldu (proje sahibi, saha testi bekliyor) | 2026-12-07 | `6d3e6ba` |
@@ -16,6 +18,68 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-10 — U11: kök CA relay kapalıyken kaldırılır + ad kısıtlaması (günlük ajan)
+
+**Madde:** U11 (Önerilen sıra 4). Önceki CI (`eaf83b5`, U9) başarılı; HAFTALIK-ANALIZ'de `gelistirme`
+için açık hata yok (v1.4.3 `HostRewriter` takip düzeltmesi M12 commit'inde yapılmıştı).
+**K7 atlandı:** düzeltilecek tek yer `.github/workflows/release.yml` içindeki release notu; günlük
+ajanın bu dosyaya dokunması yasak. Proje sahibi elle düzeltmeli. Beklenen sıra: kutuyu işaretle →
+(isteğe bağlı Başlat ile dene, Durdur) → "Servis olarak kur". README'deki Roblox bölümü zaten bu
+sırayı bozmuyor.
+
+**Ne değişti**
+- `src/CertAuthority.cs`:
+  - `MakeRoot` köke **kritik** Name Constraints uzantısı (OID 2.5.29.30) ekler: izinli `dNSName`
+    `roblox.com` (kendisi + tüm alt adları; `HostsFile.DefaultHosts`'un hepsi bunun altında), dışlanan
+    `iPAddress` `0.0.0.0/0` ve `::/0`.
+  - Yeni saf `BuildNameConstraints(string[])` (DER kodlayıcı; boş/ASCII dışı/boşluklu adı reddeder),
+    `DerTlv` (kısa ve 1–2 baytlık uzun uzunluk biçimi), `HasExpectedNameConstraints` (uzantı var,
+    kritik ve baytları bu sürümünkiyle aynı mı), sabitler `NameConstraintsOid`, `PermittedDnsNames`.
+  - `EnsureRoot`: diskteki `root.pfx` kısıtlamasızsa (U11 öncesi kök) uyarı yazılır, anahtar kabı ve
+    dosya silinir, yeni kök üretilir; mevcut `InstallRoot` eski aynı adlı kökü güvenilen köklerden
+    kaldırır → kurulu kök **bir kez** yenilenir.
+- `src/RobloxRelayHost.cs` `RecoverIfBroken` (`roblox_relay=0` ile GUI Başlat, arka plan ve servis
+  girişinde zaten çağrılıyordu): güvenilen köklerde NewWRLDPI kökü varsa ya da `root.pfx` diskte
+  duruyorsa `CertAuthority.UninstallRoot()` çağrılır, sonucu günlüğe yazılır
+  ("Roblox erişimi kapalı: Yerel kök sertifika kaldırıldı (N kayıt).").
+- Testler (`tests/CertAuthorityTests.cs`, +5): beklenen DER baytları, geçersiz ad, DER uzun uzunluk,
+  kökte kritik kısıtlama, kısıtlamalı kökün `www.example.com` / `evilroblox.com` yaprağını
+  zincirlememesi (`games.roblox.com` zincirlenir).
+- README: Roblox bölümü ve `roblox_relay` satırı (ad kısıtlaması, kapalıyken kaldırma).
+
+**Yeni ayar:** yok (güvenlik düzeltmesi, doğrudan etkin).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama ve testler derlendi. 207 test: 194 geçti,
+7 atlandı (WinDivert.dll yok), 6 başarısız — hepsi `CertificateRequest` kullanan CertAuthority
+testleri, mono'da `PlatformNotSupportedException` (önceden de 4'ü aynı nedenle başarısızdı; 2'si yeni).
+Saf DER testleri geçti. Ayrıca aynı kısıtlama `openssl req -addext nameConstraints=...` ile üretildi:
+bizim baytlarımız openssl'inkiyle **birebir aynı**; `openssl verify` `games.roblox.com`'u kabul,
+`www.example.com` ve `evilroblox.com`'u ret etti. Windows CryptoAPI'nin kökteki kısıtlamayı
+uygulaması CI'daki (`test.ps1`) "roblox disi yapragi dogrulamaz" testiyle doğrulanacak.
+
+**Windows'ta test**
+1. `powershell -ExecutionPolicy Bypass -File test.ps1` → tümü geçmeli (özellikle 9 CertAuthority testi).
+2. Eski kök varken (v1.4.3 ile `roblox_relay=1` çalıştırılmış makine) kutuyu işaretleyip Başlat:
+   günlükte "eski kök sertifika ad kısıtlamasız; … yeni kök üretiliyor" görünmeli. `certlm.msc` →
+   Güvenilen Kök → "NewWRLDPI Local Root" **tek** kayıt; Ayrıntılar → "Ad Kısıtlamaları"
+   (Name Constraints) alanında `İzin verilen: DNS Adı=roblox.com`, `Dışlanan: IP Adresi=0.0.0.0…`.
+3. Tarayıcıda `https://www.roblox.com` açılmalı (yaprak kısıtlamayı geçer). Roblox Player denenmeli.
+4. Durdur → kutunun işaretini kaldır → Başlat: günlükte "Roblox erişimi kapalı: Yerel kök sertifika
+   kaldırıldı (1 kayıt)." görünmeli; `certlm.msc`'de kök, `%ProgramData%\NewWRLDPI\ca` klasörü ve
+   `NewWRLDPI-root.crt` kalmamalı. Aynı Başlat ikinci kez yapılınca satır bir daha çıkmamalı.
+
+**Bilinen riskler**
+- Bir istemci kökteki ad kısıtlamasını desteklemiyorsa (çok eski yazılım) kök yine de çalışır,
+  yalnızca kısıtlama koruması o istemcide olmaz. Kritik uzantıyı hiç tanımayan bir istemci kökü
+  reddeder; bu durumda yalnızca Roblox açılmaz (güvenli taraf). Windows/Chrome/Edge/Firefox destekler.
+- Servis `roblox_relay=1` ile kuruluyken, servis durdurulmuş hâlde GUI kutu işaretsiz başlatılırsa kök
+  kaldırılır; servis sonraki başlayışında yeni kök üretip kurar (tarayıcı/Firefox'a elle aktarılmış
+  `.crt` varsa yeniden aktarılmalı).
+
+**Kalan iş:** yok. Sıradaki madde: D10 (`dns-doh.ps1` sarmalayıcı + README "Önce DNS").
 
 ---
 

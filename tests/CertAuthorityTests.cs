@@ -12,6 +12,11 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("CertAuthority.MakeLeaf: ad=CN, kokten imzali, ozel anahtar, zincir dogrular", MakeLeaf);
             TestRunner.Add("CertAuthority.MakeLeaf: SAN hedef adi icerir", LeafSan);
             TestRunner.Add("CertAuthority.MakeLeaf: farkli adlar/seri", LeafDistinct);
+            TestRunner.Add("CertAuthority.BuildNameConstraints: roblox.com icin beklenen DER", NameConstraintsDer);
+            TestRunner.Add("CertAuthority.BuildNameConstraints: gecersiz ad reddedilir", NameConstraintsInvalid);
+            TestRunner.Add("CertAuthority.DerTlv: uzun bicim uzunluk", DerLongLength);
+            TestRunner.Add("CertAuthority.MakeRoot: kritik ad kisitlamasi tasir", RootHasNameConstraints);
+            TestRunner.Add("CertAuthority: kisitlamali kök roblox disi yapragi dogrulamaz", ChainRejectsForeignName);
         }
 
         private static void MakeRoot()
@@ -70,6 +75,67 @@ namespace NewWRLDPI.Tests
             var b = CertAuthority.MakeLeaf(root, "b.roblox.com");
             Assert.True(a.Subject != b.Subject, "farkli CN");
             Assert.True(a.SerialNumber != b.SerialNumber, "farkli seri");
+        }
+
+        private static void NameConstraintsDer()
+        {
+            byte[] got = CertAuthority.BuildNameConstraints(new string[] { "Roblox.com" });
+            var exp = new System.Collections.Generic.List<byte>();
+            exp.AddRange(new byte[] { 0x30, 0x42, 0xA0, 0x0E, 0x30, 0x0C, 0x82, 0x0A });
+            exp.AddRange(System.Text.Encoding.ASCII.GetBytes("roblox.com"));
+            exp.AddRange(new byte[] { 0xA1, 0x30, 0x30, 0x0A, 0x87, 0x08 });
+            exp.AddRange(new byte[8]);
+            exp.AddRange(new byte[] { 0x30, 0x22, 0x87, 0x20 });
+            exp.AddRange(new byte[32]);
+            Assert.Equal(exp.Count, got.Length, "uzunluk");
+            for (int i = 0; i < got.Length; i++)
+                Assert.Equal((int)exp[i], (int)got[i], "bayt " + i);
+        }
+
+        private static void NameConstraintsInvalid()
+        {
+            bool threw = false;
+            try { CertAuthority.BuildNameConstraints(new string[0]); } catch (ArgumentException) { threw = true; }
+            Assert.True(threw, "bos liste");
+            threw = false;
+            try { CertAuthority.BuildNameConstraints(new string[] { "rob lox.com" }); } catch (ArgumentException) { threw = true; }
+            Assert.True(threw, "bosluklu ad");
+            threw = false;
+            try { CertAuthority.BuildNameConstraints(new string[] { "r\u00f6blox.com" }); } catch (ArgumentException) { threw = true; }
+            Assert.True(threw, "ASCII disi ad");
+        }
+
+        private static void DerLongLength()
+        {
+            byte[] a = CertAuthority.DerTlv(0x04, new byte[200]);
+            Assert.Equal(203, a.Length, "1 baytlik uzun bicim");
+            Assert.Equal(0x81, (int)a[1], "0x81");
+            Assert.Equal(200, (int)a[2], "uzunluk 200");
+            byte[] b = CertAuthority.DerTlv(0x04, new byte[300]);
+            Assert.Equal(304, b.Length, "2 baytlik uzun bicim");
+            Assert.Equal(0x82, (int)b[1], "0x82");
+            Assert.Equal(300, (b[2] << 8) | b[3], "uzunluk 300");
+            byte[] c = CertAuthority.DerTlv(0x04, new byte[0]);
+            Assert.Equal(2, c.Length, "bos icerik");
+        }
+
+        private static void RootHasNameConstraints()
+        {
+            var root = CertAuthority.MakeRoot();
+            Assert.True(CertAuthority.HasExpectedNameConstraints(root), "kök beklenen ad kisitlamasini tasir");
+            var leaf = CertAuthority.MakeLeaf(root, "www.roblox.com");
+            Assert.False(CertAuthority.HasExpectedNameConstraints(leaf), "yaprakta kisitlama yok");
+            Assert.False(CertAuthority.HasExpectedNameConstraints(null), "null");
+        }
+
+        // Windows CryptoAPI kökteki ad kisitlamasini uygular: roblox.com yapragi zincirlenir,
+        // baska ad icin uretilen yaprak zincirlenmez (anahtar sizsa bile kullanilamaz).
+        private static void ChainRejectsForeignName()
+        {
+            var root = CertAuthority.MakeRoot();
+            Assert.True(ChainsTo(CertAuthority.MakeLeaf(root, "games.roblox.com"), root), "roblox.com alt adi gecer");
+            Assert.False(ChainsTo(CertAuthority.MakeLeaf(root, "www.example.com"), root), "roblox disi ad reddedilir");
+            Assert.False(ChainsTo(CertAuthority.MakeLeaf(root, "evilroblox.com"), root), "benzer ad reddedilir");
         }
     }
 }

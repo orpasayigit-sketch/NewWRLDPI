@@ -8,6 +8,7 @@
 // Boylece 443 baglanamazsa (yonetici yok / port dolu) hosts yazilmaz ve Roblox adlari
 // olu bir 127.0.0.1'e dusmez.
 using System;
+using System.IO;
 
 namespace NewWRLDPI
 {
@@ -91,8 +92,10 @@ namespace NewWRLDPI
             Running = false;
         }
 
-        // Acilista bozuk kalinti temizligi: relay calismiyorken hosts blogu duruyorsa
-        // (onceki calismadan kaldi) Roblox adlari olu 127.0.0.1'e duser -> blogu kaldir.
+        // Acilista bozuk kalinti temizligi (roblox_relay=0 ile baslarken cagrilir):
+        // relay calismiyorken hosts blogu duruyorsa (onceki calismadan kaldi) Roblox adlari
+        // olu 127.0.0.1'e duser -> blogu kaldir. U11: ozellik kapaliyken yerel kök sertifika
+        // guvenilen koklerde ya da ozel anahtari diskte kalmasin -> kaldir.
         public static void RecoverIfBroken(Action<string> log)
         {
             try
@@ -101,6 +104,17 @@ namespace NewWRLDPI
                 {
                     HostsFile.RemoveDefault();
                     if (log != null) log("Önceki çalışmadan kalan Roblox hosts yönlendirmesi temizlendi.");
+                }
+            }
+            catch { }
+            try
+            {
+                bool leftover = CertAuthority.IsRootInstalled();
+                try { if (File.Exists(CertAuthority.RootPfxPath)) leftover = true; } catch { }
+                if (leftover)
+                {
+                    string msg = CertAuthority.UninstallRoot();
+                    if (log != null) log("Roblox erişimi kapalı: " + msg);
                 }
             }
             catch { }
