@@ -1,5 +1,6 @@
 // NewWRLDPI - CertAuthority testleri (kök CA + yaprak sertifika uretimi; saf, depo/dosya yok)
 using System;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 namespace NewWRLDPI.Tests
@@ -128,30 +129,60 @@ namespace NewWRLDPI.Tests
             Assert.False(CertAuthority.HasExpectedNameConstraints(null), "null");
         }
 
-        // Windows CryptoAPI kökteki ad kisitlamasini uygular: roblox.com yapragi zincirlenir,
-        // baska ad icin uretilen yaprak zincirlenmez (anahtar sizsa bile kullanilamaz).
+        // U11 ad kisitlamasinin Windows'ta uygulandigini dogrular.
         //
-        // Not (2026-12-11, CI duzeltmesi): kök burada guvenilen deposunda degil (ExtraStore +
-        // AllowUnknownCertificateAuthority). .NET Framework'te chain.Build() bu durumda ad kisitlamasi
-        // ihlalinde de true donebiliyor (Windows CI'da oyle oldu). Gercek kullanimda kök guvenilen
-        // depodadir; asil olcut CryptoAPI'nin zincir durumuna ad kisitlamasi hatasi yazmasidir.
-        // Bu yuzden red, Build()'in donusu yerine ChainStatus bayraklarindan okunur.
+        // Not (2026-12-11, CI duzeltmesi): kendi kökümüz testte guvenilen depoda degil. CryptoAPI
+        // guvenilmeyen KÖKTEKI ad kisitlamasini hic degerlendirmiyor (Windows CI: "build=True,
+        // UntrustedRoot"), kökü testte guvenilen depoya eklemek de makineyi degistirir. Bu yuzden
+        // uretimdeki kökün uzantilari (ad kisitlamasi baytlari birebir ayni) bir ARA CA'ya kopyalanir;
+        // ara CA'yi kisitlamasiz bir test koku imzalar. Ara CA'daki kisitlama zincir dogrulamasinda
+        // her zaman degerlendirilir; red, Build()'in donusu yerine ChainStatus bayraklarindan okunur.
         private static void ChainRejectsForeignName()
         {
             var root = CertAuthority.MakeRoot();
-            string st;
             Assert.True(ChainsTo(CertAuthority.MakeLeaf(root, "games.roblox.com"), root), "roblox.com alt adi gecer");
-            Assert.False(HasNameConstraintError(CertAuthority.MakeLeaf(root, "games.roblox.com"), root, out st),
+
+            X509Certificate2 anchor;
+            var inter = MakeConstrainedIntermediate(root, out anchor);
+            string st;
+            Assert.False(HasNameConstraintError(CertAuthority.MakeLeaf(inter, "games.roblox.com"), inter, anchor, out st),
                 "roblox.com alt adinda ad kisitlamasi hatasi olmamali (durum: " + st + ")");
-            Assert.True(HasNameConstraintError(CertAuthority.MakeLeaf(root, "www.example.com"), root, out st),
+            Assert.True(HasNameConstraintError(CertAuthority.MakeLeaf(inter, "www.example.com"), inter, anchor, out st),
                 "roblox disi ad reddedilir (durum: " + st + ")");
-            Assert.True(HasNameConstraintError(CertAuthority.MakeLeaf(root, "evilroblox.com"), root, out st),
+            Assert.True(HasNameConstraintError(CertAuthority.MakeLeaf(inter, "evilroblox.com"), inter, anchor, out st),
                 "benzer ad reddedilir (durum: " + st + ")");
+        }
+
+        // Kisitlamasiz test koku + uretim kökünün uzantilarini (SKI haric) tasiyan ara CA.
+        private static X509Certificate2 MakeConstrainedIntermediate(X509Certificate2 prodRoot, out X509Certificate2 anchor)
+        {
+            var now = DateTimeOffset.Now;
+            var anchorKey = RSA.Create(2048);
+            var areq = new CertificateRequest("CN=NewWRLDPI Test Anchor", anchorKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            areq.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+            areq.CertificateExtensions.Add(new X509KeyUsageExtension(
+                X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+            anchor = areq.CreateSelfSigned(now.AddDays(-2), now.AddYears(2));
+
+            var interKey = RSA.Create(2048);
+            var ireq = new CertificateRequest("CN=NewWRLDPI Test Intermediate", interKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            bool nc = false;
+            foreach (X509Extension e in prodRoot.Extensions)
+            {
+                if (e.Oid == null || e.Oid.Value == "2.5.29.14") continue; // SKI anahtara bagli
+                if (e.Oid.Value == CertAuthority.NameConstraintsOid) nc = true;
+                ireq.CertificateExtensions.Add(new X509Extension(e.Oid, e.RawData, e.Critical));
+            }
+            Assert.True(nc, "uretim koku ad kisitlamasi tasir");
+            ireq.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(ireq.PublicKey, false));
+            byte[] serial = new byte[] { 0x01, 0x23, 0x45, 0x67, 0x09, 0xAB, 0xCD, 0xEF };
+            using (var signed = ireq.Create(anchor, now.AddDays(-1), now.AddYears(1), serial))
+                return signed.CopyWithPrivateKey(interKey);
         }
 
         // Zinciri kurar; zincirde (ya da herhangi bir elemaninda) ad kisitlamasi hatasi varsa true.
         // status: tani icin tum durum bayraklarinin listesi.
-        private static bool HasNameConstraintError(X509Certificate2 leaf, X509Certificate2 root, out string status)
+        private static bool HasNameConstraintError(X509Certificate2 leaf, X509Certificate2 inter, X509Certificate2 anchor, out string status)
         {
             const X509ChainStatusFlags nameFlags =
                 X509ChainStatusFlags.HasNotPermittedNameConstraint |
@@ -162,7 +193,8 @@ namespace NewWRLDPI.Tests
 
             var chain = new X509Chain();
             chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-            chain.ChainPolicy.ExtraStore.Add(root);
+            chain.ChainPolicy.ExtraStore.Add(inter);
+            chain.ChainPolicy.ExtraStore.Add(anchor);
             chain.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
             bool built = chain.Build(leaf);
 
@@ -171,7 +203,7 @@ namespace NewWRLDPI.Tests
             foreach (var el in chain.ChainElements)
                 foreach (var s in el.ChainElementStatus) all |= s.Status;
 
-            status = "build=" + built + ", " + all;
+            status = "build=" + built + ", eleman=" + chain.ChainElements.Count + ", " + all;
             return (all & nameFlags) != 0;
         }
     }

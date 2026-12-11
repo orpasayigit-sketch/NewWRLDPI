@@ -28,26 +28,33 @@ En yeni kayıt en üsttedir.
 207 testten 1'i — `CertAuthority: kisitlamali kök roblox disi yapragi dogrulamaz` ("roblox disi ad
 reddedilir"). Kural gereği bugün önce derleme düzeltildi; sıradaki madde (D10) yarına kaldı.
 
-**Neden:** test reddi `X509Chain.Build()`'in dönüşünden okuyordu. Kök testte güvenilen depoda değil
-(`ExtraStore` + `AllowUnknownCertificateAuthority`); .NET Framework bu ayarla ad kısıtlaması ihlalinde
-de `true` döndürdü. `games.roblox.com` için olumlu kontrol zaten geçiyordu.
+**Neden:** test reddi `X509Chain.Build()`'in dönüşünden okuyordu ve kısıtlama kendi (güvenilmeyen)
+kökümüzdeydi. İlk düzeltme (`357b4d7`, zincir durum bayraklarına bakmak) CI'da tanıyı verdi:
+`build=True, UntrustedRoot` — CryptoAPI **güvenilmeyen kökteki** ad kısıtlamasını hiç değerlendirmiyor.
+Kökü testte güvenilen depoya eklemek makineyi değiştireceği için yapılmadı.
 
 **Ne değişti**
-- `tests/CertAuthorityTests.cs`: yeni `HasNameConstraintError(leaf, root, out status)` — zinciri kurar,
-  zincir ve eleman durumlarında `HasNotPermittedNameConstraint` / `HasExcludedNameConstraint` /
-  `HasNotDefinedNameConstraint` / `HasNotSupportedNameConstraint` / `InvalidNameConstraints`
-  bayraklarını arar. `ChainRejectsForeignName` artık: `games.roblox.com` zincirlenir ve ad hatası yok;
-  `www.example.com` ve `evilroblox.com` için ad kısıtlaması hatası **olmalı**. Hata iletisi tüm durum
-  bayraklarını yazar (tanı için). Uygulama kodu (`src/`) değişmedi.
+- `tests/CertAuthorityTests.cs`:
+  - Yeni `MakeConstrainedIntermediate`: kısıtlamasız bir test kökü + **üretim kökünün uzantılarını**
+    (`CertAuthority.MakeRoot()`'tan, SKI hariç; ad kısıtlaması baytları birebir aynı) taşıyan ara CA.
+    Ara CA'daki kısıtlama zincir doğrulamasında değerlendirilir.
+  - Yeni `HasNameConstraintError(leaf, inter, anchor, out status)`: zincir ve eleman durumlarında
+    `HasNotPermitted/HasExcluded/HasNotDefined/HasNotSupportedNameConstraint`, `InvalidNameConstraints`
+    arar; ileti tüm bayrakları yazar.
+  - `ChainRejectsForeignName`: üretim kökü `games.roblox.com`'u zincirler; ara CA altında
+    `games.roblox.com` ad hatası vermez, `www.example.com` ve `evilroblox.com` ad hatası **verir**.
+- Uygulama kodu (`src/`) değişmedi.
+
+**Bilinen sınır:** test, Windows'un bizim kısıtlama baytlarımızı ayrıştırıp uyguladığını ara CA
+üzerinden doğrular; kökte uygulandığını doğrudan doğrulamaz (CryptoAPI bunu yalnızca güvenilen
+kökte yapar). Kök kuruluyken elle doğrulama: `certutil -verify` ile roblox dışı bir yaprak.
 
 **Derleme:** mono `mcs -langversion:5` ile uygulama ve testler derlendi; mono'da 194 geçti, 7 atlandı,
 6 başarısız (hepsi önceki gibi `CertificateRequest` → `PlatformNotSupportedException`). Asıl doğrulama
 Windows CI'dadır.
 
-**Proje sahibi için:** `test.ps1` → tümü geçmeli. Bu test yine başarısız olursa ileti
-"durum: build=True, NoError" gibi olacaktır: bu, CryptoAPI'nin **güvenilmeyen** kökte ad kısıtlamasını
-hiç değerlendirmediği anlamına gelir; o zaman U11'in koruması Windows'ta elle doğrulanmalı (kökü
-kurup `certutil -verify` ile `www.example.com` yaprağının reddedildiğini görmek).
+**Proje sahibi için:** `test.ps1` → tümü geçmeli (207). Test başarısız olursa iletideki "durum: …"
+bayrakları nedeni gösterir.
 
 **Kalan iş:** D10 (Önerilen sıra 5).
 
