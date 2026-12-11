@@ -130,12 +130,49 @@ namespace NewWRLDPI.Tests
 
         // Windows CryptoAPI kökteki ad kisitlamasini uygular: roblox.com yapragi zincirlenir,
         // baska ad icin uretilen yaprak zincirlenmez (anahtar sizsa bile kullanilamaz).
+        //
+        // Not (2026-12-11, CI duzeltmesi): kök burada guvenilen deposunda degil (ExtraStore +
+        // AllowUnknownCertificateAuthority). .NET Framework'te chain.Build() bu durumda ad kisitlamasi
+        // ihlalinde de true donebiliyor (Windows CI'da oyle oldu). Gercek kullanimda kök guvenilen
+        // depodadir; asil olcut CryptoAPI'nin zincir durumuna ad kisitlamasi hatasi yazmasidir.
+        // Bu yuzden red, Build()'in donusu yerine ChainStatus bayraklarindan okunur.
         private static void ChainRejectsForeignName()
         {
             var root = CertAuthority.MakeRoot();
+            string st;
             Assert.True(ChainsTo(CertAuthority.MakeLeaf(root, "games.roblox.com"), root), "roblox.com alt adi gecer");
-            Assert.False(ChainsTo(CertAuthority.MakeLeaf(root, "www.example.com"), root), "roblox disi ad reddedilir");
-            Assert.False(ChainsTo(CertAuthority.MakeLeaf(root, "evilroblox.com"), root), "benzer ad reddedilir");
+            Assert.False(HasNameConstraintError(CertAuthority.MakeLeaf(root, "games.roblox.com"), root, out st),
+                "roblox.com alt adinda ad kisitlamasi hatasi olmamali (durum: " + st + ")");
+            Assert.True(HasNameConstraintError(CertAuthority.MakeLeaf(root, "www.example.com"), root, out st),
+                "roblox disi ad reddedilir (durum: " + st + ")");
+            Assert.True(HasNameConstraintError(CertAuthority.MakeLeaf(root, "evilroblox.com"), root, out st),
+                "benzer ad reddedilir (durum: " + st + ")");
+        }
+
+        // Zinciri kurar; zincirde (ya da herhangi bir elemaninda) ad kisitlamasi hatasi varsa true.
+        // status: tani icin tum durum bayraklarinin listesi.
+        private static bool HasNameConstraintError(X509Certificate2 leaf, X509Certificate2 root, out string status)
+        {
+            const X509ChainStatusFlags nameFlags =
+                X509ChainStatusFlags.HasNotPermittedNameConstraint |
+                X509ChainStatusFlags.HasExcludedNameConstraint |
+                X509ChainStatusFlags.HasNotDefinedNameConstraint |
+                X509ChainStatusFlags.HasNotSupportedNameConstraint |
+                X509ChainStatusFlags.InvalidNameConstraints;
+
+            var chain = new X509Chain();
+            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            chain.ChainPolicy.ExtraStore.Add(root);
+            chain.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
+            bool built = chain.Build(leaf);
+
+            X509ChainStatusFlags all = X509ChainStatusFlags.NoError;
+            foreach (var s in chain.ChainStatus) all |= s.Status;
+            foreach (var el in chain.ChainElements)
+                foreach (var s in el.ChainElementStatus) all |= s.Status;
+
+            status = "build=" + built + ", " + all;
+            return (all & nameFlags) != 0;
         }
     }
 }

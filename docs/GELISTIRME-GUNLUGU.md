@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| U11 (CI düzeltmesi) | Çözüldü (test) | 2026-12-11 | U11: ad kisitlamasi testini zincir durumuna gore denetle |
 | U11 | Çözüldü | 2026-12-10 | U11: relay kapaliyken kok CA'yi kaldir, kok ad kisitlamali |
 | K7 | Atlandı (yalnızca `release.yml` değişikliği; günlük ajana yasak) | 2026-12-10 | — |
 | U9 | Çözüldü | 2026-12-09 | U9: ProgramData klasorunu koru, guvenilmeyen pfx/yedegi reddet |
@@ -18,6 +19,37 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-11 — U11 CI düzeltmesi: ad kısıtlaması testi (günlük ajan)
+
+**Neden yeni madde yok:** `gelistirme`'deki son derleme (`4c60ea3`, U11) Windows CI'da **başarısız**:
+207 testten 1'i — `CertAuthority: kisitlamali kök roblox disi yapragi dogrulamaz` ("roblox disi ad
+reddedilir"). Kural gereği bugün önce derleme düzeltildi; sıradaki madde (D10) yarına kaldı.
+
+**Neden:** test reddi `X509Chain.Build()`'in dönüşünden okuyordu. Kök testte güvenilen depoda değil
+(`ExtraStore` + `AllowUnknownCertificateAuthority`); .NET Framework bu ayarla ad kısıtlaması ihlalinde
+de `true` döndürdü. `games.roblox.com` için olumlu kontrol zaten geçiyordu.
+
+**Ne değişti**
+- `tests/CertAuthorityTests.cs`: yeni `HasNameConstraintError(leaf, root, out status)` — zinciri kurar,
+  zincir ve eleman durumlarında `HasNotPermittedNameConstraint` / `HasExcludedNameConstraint` /
+  `HasNotDefinedNameConstraint` / `HasNotSupportedNameConstraint` / `InvalidNameConstraints`
+  bayraklarını arar. `ChainRejectsForeignName` artık: `games.roblox.com` zincirlenir ve ad hatası yok;
+  `www.example.com` ve `evilroblox.com` için ad kısıtlaması hatası **olmalı**. Hata iletisi tüm durum
+  bayraklarını yazar (tanı için). Uygulama kodu (`src/`) değişmedi.
+
+**Derleme:** mono `mcs -langversion:5` ile uygulama ve testler derlendi; mono'da 194 geçti, 7 atlandı,
+6 başarısız (hepsi önceki gibi `CertificateRequest` → `PlatformNotSupportedException`). Asıl doğrulama
+Windows CI'dadır.
+
+**Proje sahibi için:** `test.ps1` → tümü geçmeli. Bu test yine başarısız olursa ileti
+"durum: build=True, NoError" gibi olacaktır: bu, CryptoAPI'nin **güvenilmeyen** kökte ad kısıtlamasını
+hiç değerlendirmediği anlamına gelir; o zaman U11'in koruması Windows'ta elle doğrulanmalı (kökü
+kurup `certutil -verify` ile `www.example.com` yaprağının reddedildiğini görmek).
+
+**Kalan iş:** D10 (Önerilen sıra 5).
 
 ---
 
