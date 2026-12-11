@@ -1,6 +1,6 @@
 // NewWRLDPI - CertAuthority testleri (kök CA + yaprak sertifika uretimi; saf, depo/dosya yok)
 using System;
-using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 
 namespace NewWRLDPI.Tests
@@ -131,80 +131,136 @@ namespace NewWRLDPI.Tests
 
         // U11 ad kisitlamasinin Windows'ta uygulandigini dogrular.
         //
-        // Not (2026-12-11, CI duzeltmesi): kendi kökümüz testte guvenilen depoda degil. CryptoAPI
-        // guvenilmeyen KÖKTEKI ad kisitlamasini hic degerlendirmiyor (Windows CI: "build=True,
-        // UntrustedRoot"), kökü testte guvenilen depoya eklemek de makineyi degistirir. Bu yuzden
-        // uretimdeki kökün uzantilari (ad kisitlamasi baytlari birebir ayni) bir ARA CA'ya kopyalanir;
-        // ara CA'yi kisitlamasiz bir test koku imzalar. Ara CA'daki kisitlama zincir dogrulamasinda
-        // her zaman degerlendirilir; red, Build()'in donusu yerine ChainStatus bayraklarindan okunur.
+        // Not (2026-12-11, CI duzeltmesi): CryptoAPI ad kisitlamasini YALNIZCA guvenilen koke
+        // dayanan zincirde degerlendiriyor. ExtraStore + AllowUnknownCertificateAuthority ile (kök
+        // ya da ara CA'da olsun) Windows CI sonucu hep "build=True, UntrustedRoot" oldu. Kökü
+        // makinenin guvenilen deposuna eklemek yerine, kökü yalnizca bu teste ait bir zincir
+        // motorunda (CertCreateCertificateChainEngine, hExclusiveRoot) guvenilir yapiyoruz; makine
+        // ve kullanici depolari degismez. Red, zincir durumundaki ad kisitlamasi bayraklarindan okunur.
         private static void ChainRejectsForeignName()
         {
             var root = CertAuthority.MakeRoot();
-            Assert.True(ChainsTo(CertAuthority.MakeLeaf(root, "games.roblox.com"), root), "roblox.com alt adi gecer");
-
-            X509Certificate2 anchor;
-            var inter = MakeConstrainedIntermediate(root, out anchor);
             string st;
-            Assert.False(HasNameConstraintError(CertAuthority.MakeLeaf(inter, "games.roblox.com"), inter, anchor, out st),
-                "roblox.com alt adinda ad kisitlamasi hatasi olmamali (durum: " + st + ")");
-            Assert.True(HasNameConstraintError(CertAuthority.MakeLeaf(inter, "www.example.com"), inter, anchor, out st),
+            Assert.False(ExclusiveChain.HasNameConstraintError(CertAuthority.MakeLeaf(root, "games.roblox.com"), root, out st),
+                "roblox.com alt adi gecer (durum: " + st + ")");
+            Assert.True(st.IndexOf("UntrustedRoot", StringComparison.Ordinal) < 0,
+                "kök test motorunda guvenilir olmali (durum: " + st + ")");
+            Assert.True(ExclusiveChain.HasNameConstraintError(CertAuthority.MakeLeaf(root, "www.example.com"), root, out st),
                 "roblox disi ad reddedilir (durum: " + st + ")");
-            Assert.True(HasNameConstraintError(CertAuthority.MakeLeaf(inter, "evilroblox.com"), inter, anchor, out st),
+            Assert.True(ExclusiveChain.HasNameConstraintError(CertAuthority.MakeLeaf(root, "evilroblox.com"), root, out st),
                 "benzer ad reddedilir (durum: " + st + ")");
         }
 
-        // Kisitlamasiz test koku + uretim kökünün uzantilarini (SKI haric) tasiyan ara CA.
-        private static X509Certificate2 MakeConstrainedIntermediate(X509Certificate2 prodRoot, out X509Certificate2 anchor)
+        // Yalnizca verilen koke guvenen gecici CryptoAPI zincir motoru (test icin; depo degistirmez).
+        private static class ExclusiveChain
         {
-            var now = DateTimeOffset.Now;
-            var anchorKey = RSA.Create(2048);
-            var areq = new CertificateRequest("CN=NewWRLDPI Test Anchor", anchorKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            areq.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-            areq.CertificateExtensions.Add(new X509KeyUsageExtension(
-                X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
-            anchor = areq.CreateSelfSigned(now.AddDays(-2), now.AddYears(2));
-
-            var interKey = RSA.Create(2048);
-            var ireq = new CertificateRequest("CN=NewWRLDPI Test Intermediate", interKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            bool nc = false;
-            foreach (X509Extension e in prodRoot.Extensions)
+            [StructLayout(LayoutKind.Sequential)]
+            private struct CERT_CHAIN_ENGINE_CONFIG
             {
-                if (e.Oid == null || e.Oid.Value == "2.5.29.14") continue; // SKI anahtara bagli
-                if (e.Oid.Value == CertAuthority.NameConstraintsOid) nc = true;
-                ireq.CertificateExtensions.Add(new X509Extension(e.Oid, e.RawData, e.Critical));
+                public uint cbSize;
+                public IntPtr hRestrictedRoot;
+                public IntPtr hRestrictedTrust;
+                public IntPtr hRestrictedOther;
+                public uint cAdditionalStore;
+                public IntPtr rghAdditionalStore;
+                public uint dwFlags;
+                public uint dwUrlRetrievalTimeout;
+                public uint MaximumCachedCertificates;
+                public uint CycleDetectionModulus;
+                public IntPtr hExclusiveRoot;            // Windows 7+
+                public IntPtr hExclusiveTrustedPeople;
+                public uint dwExclusiveFlags;
             }
-            Assert.True(nc, "uretim koku ad kisitlamasi tasir");
-            ireq.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(ireq.PublicKey, false));
-            byte[] serial = new byte[] { 0x01, 0x23, 0x45, 0x67, 0x09, 0xAB, 0xCD, 0xEF };
-            using (var signed = ireq.Create(anchor, now.AddDays(-1), now.AddYears(1), serial))
-                return signed.CopyWithPrivateKey(interKey);
-        }
 
-        // Zinciri kurar; zincirde (ya da herhangi bir elemaninda) ad kisitlamasi hatasi varsa true.
-        // status: tani icin tum durum bayraklarinin listesi.
-        private static bool HasNameConstraintError(X509Certificate2 leaf, X509Certificate2 inter, X509Certificate2 anchor, out string status)
-        {
-            const X509ChainStatusFlags nameFlags =
-                X509ChainStatusFlags.HasNotPermittedNameConstraint |
-                X509ChainStatusFlags.HasExcludedNameConstraint |
-                X509ChainStatusFlags.HasNotDefinedNameConstraint |
-                X509ChainStatusFlags.HasNotSupportedNameConstraint |
-                X509ChainStatusFlags.InvalidNameConstraints;
+            [StructLayout(LayoutKind.Sequential)]
+            private struct CERT_CHAIN_PARA
+            {
+                public uint cbSize;
+                public uint dwType;          // CERT_USAGE_MATCH.dwType
+                public uint cUsageIdentifier;
+                public IntPtr rgpszUsageIdentifier;
+            }
 
-            var chain = new X509Chain();
-            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-            chain.ChainPolicy.ExtraStore.Add(inter);
-            chain.ChainPolicy.ExtraStore.Add(anchor);
-            chain.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
-            bool built = chain.Build(leaf);
+            private const uint CERT_STORE_PROV_MEMORY = 2;
+            private const uint CERT_STORE_ADD_ALWAYS = 4;
+            private const uint CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL = 0x4;
 
-            X509ChainStatusFlags all = X509ChainStatusFlags.NoError;
-            foreach (var s in chain.ChainStatus) all |= s.Status;
-            foreach (var el in chain.ChainElements)
-                foreach (var s in el.ChainElementStatus) all |= s.Status;
+            [DllImport("crypt32.dll", SetLastError = true)]
+            private static extern IntPtr CertOpenStore(IntPtr lpszStoreProvider, uint dwEncodingType,
+                IntPtr hCryptProv, uint dwFlags, IntPtr pvPara);
 
-            status = "build=" + built + ", eleman=" + chain.ChainElements.Count + ", " + all;
-            return (all & nameFlags) != 0;
+            [DllImport("crypt32.dll", SetLastError = true)]
+            private static extern bool CertAddCertificateContextToStore(IntPtr hCertStore, IntPtr pCertContext,
+                uint dwAddDisposition, IntPtr ppStoreContext);
+
+            [DllImport("crypt32.dll")]
+            private static extern bool CertCloseStore(IntPtr hCertStore, uint dwFlags);
+
+            [DllImport("crypt32.dll", SetLastError = true)]
+            private static extern bool CertCreateCertificateChainEngine(ref CERT_CHAIN_ENGINE_CONFIG pConfig,
+                out IntPtr phChainEngine);
+
+            [DllImport("crypt32.dll")]
+            private static extern void CertFreeCertificateChainEngine(IntPtr hChainEngine);
+
+            [DllImport("crypt32.dll", SetLastError = true)]
+            private static extern bool CertGetCertificateChain(IntPtr hChainEngine, IntPtr pCertContext,
+                IntPtr pTime, IntPtr hAdditionalStore, ref CERT_CHAIN_PARA pChainPara, uint dwFlags,
+                IntPtr pvReserved, out IntPtr ppChainContext);
+
+            [DllImport("crypt32.dll")]
+            private static extern void CertFreeCertificateChain(IntPtr pChainContext);
+
+            // Zincirde (ya da bir elemaninda) ad kisitlamasi hatasi varsa true. status: tum bayraklar.
+            public static bool HasNameConstraintError(X509Certificate2 leaf, X509Certificate2 root, out string status)
+            {
+                const X509ChainStatusFlags nameFlags =
+                    X509ChainStatusFlags.HasNotPermittedNameConstraint |
+                    X509ChainStatusFlags.HasExcludedNameConstraint |
+                    X509ChainStatusFlags.HasNotDefinedNameConstraint |
+                    X509ChainStatusFlags.HasNotSupportedNameConstraint |
+                    X509ChainStatusFlags.InvalidNameConstraints;
+
+                IntPtr store = IntPtr.Zero, engine = IntPtr.Zero, ctx = IntPtr.Zero;
+                try
+                {
+                    store = CertOpenStore(new IntPtr(CERT_STORE_PROV_MEMORY), 0, IntPtr.Zero, 0, IntPtr.Zero);
+                    if (store == IntPtr.Zero)
+                        throw new TestFailure("CertOpenStore hata " + Marshal.GetLastWin32Error());
+                    if (!CertAddCertificateContextToStore(store, root.Handle, CERT_STORE_ADD_ALWAYS, IntPtr.Zero))
+                        throw new TestFailure("CertAddCertificateContextToStore hata " + Marshal.GetLastWin32Error());
+
+                    var cfg = new CERT_CHAIN_ENGINE_CONFIG();
+                    cfg.cbSize = (uint)Marshal.SizeOf(typeof(CERT_CHAIN_ENGINE_CONFIG));
+                    cfg.dwFlags = CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL; // ag erisimi yok
+                    cfg.hExclusiveRoot = store;
+                    if (!CertCreateCertificateChainEngine(ref cfg, out engine))
+                        throw new TestFailure("CertCreateCertificateChainEngine hata " + Marshal.GetLastWin32Error());
+
+                    var para = new CERT_CHAIN_PARA();
+                    para.cbSize = (uint)Marshal.SizeOf(typeof(CERT_CHAIN_PARA));
+                    if (!CertGetCertificateChain(engine, leaf.Handle, IntPtr.Zero, store, ref para, 0, IntPtr.Zero, out ctx))
+                        throw new TestFailure("CertGetCertificateChain hata " + Marshal.GetLastWin32Error());
+
+                    X509ChainStatusFlags all = X509ChainStatusFlags.NoError;
+                    int count;
+                    using (var chain = new X509Chain(ctx)) // baglami kopyalar
+                    {
+                        foreach (var s in chain.ChainStatus) all |= s.Status;
+                        foreach (var el in chain.ChainElements)
+                            foreach (var s in el.ChainElementStatus) all |= s.Status;
+                        count = chain.ChainElements.Count;
+                    }
+                    status = "eleman=" + count + ", " + all;
+                    return (all & nameFlags) != 0;
+                }
+                finally
+                {
+                    if (ctx != IntPtr.Zero) CertFreeCertificateChain(ctx);
+                    if (engine != IntPtr.Zero) CertFreeCertificateChainEngine(engine);
+                    if (store != IntPtr.Zero) CertCloseStore(store, 0);
+                }
+            }
         }
     }
 }

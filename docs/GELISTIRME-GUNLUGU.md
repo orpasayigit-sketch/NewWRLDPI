@@ -5,7 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
-| U11 (CI düzeltmesi) | Çözüldü (test) | 2026-12-11 | U11: ad kisitlamasi testini zincir durumuna gore denetle |
+| U11 (CI düzeltmesi) | Çözüldü (test; 3 commit) | 2026-12-11 | U11: ad kisitlamasi testini yalnizca koke guvenen zincir motoruyla dogrula |
 | U11 | Çözüldü | 2026-12-10 | U11: relay kapaliyken kok CA'yi kaldir, kok ad kisitlamali |
 | K7 | Atlandı (yalnızca `release.yml` değişikliği; günlük ajana yasak) | 2026-12-10 | — |
 | U9 | Çözüldü | 2026-12-09 | U9: ProgramData klasorunu koru, guvenilmeyen pfx/yedegi reddet |
@@ -28,26 +28,29 @@ En yeni kayıt en üsttedir.
 207 testten 1'i — `CertAuthority: kisitlamali kök roblox disi yapragi dogrulamaz` ("roblox disi ad
 reddedilir"). Kural gereği bugün önce derleme düzeltildi; sıradaki madde (D10) yarına kaldı.
 
-**Neden:** test reddi `X509Chain.Build()`'in dönüşünden okuyordu ve kısıtlama kendi (güvenilmeyen)
-kökümüzdeydi. İlk düzeltme (`357b4d7`, zincir durum bayraklarına bakmak) CI'da tanıyı verdi:
-`build=True, UntrustedRoot` — CryptoAPI **güvenilmeyen kökteki** ad kısıtlamasını hiç değerlendirmiyor.
-Kökü testte güvenilen depoya eklemek makineyi değiştireceği için yapılmadı.
+**Neden:** test reddi `X509Chain.Build()`'in dönüşünden okuyordu; kök testte güvenilen depoda değil
+(`ExtraStore` + `AllowUnknownCertificateAuthority`). Bugün iki ara deneme CI'da tanıyı verdi:
+`357b4d7` (durum bayraklarına bakmak) → `build=True, UntrustedRoot`; `fd30ff6` (kısıtlamayı ara CA'ya
+taşımak) → yine `build=True, eleman=3, UntrustedRoot`. Yani CryptoAPI ad kısıtlamasını **yalnızca
+güvenilen köke dayanan zincirde** değerlendiriyor. Kökü makinenin deposuna eklemek testte kabul
+edilemez (makineyi değiştirir).
 
-**Ne değişti**
+**Ne değişti (son hâl)**
 - `tests/CertAuthorityTests.cs`:
-  - Yeni `MakeConstrainedIntermediate`: kısıtlamasız bir test kökü + **üretim kökünün uzantılarını**
-    (`CertAuthority.MakeRoot()`'tan, SKI hariç; ad kısıtlaması baytları birebir aynı) taşıyan ara CA.
-    Ara CA'daki kısıtlama zincir doğrulamasında değerlendirilir.
-  - Yeni `HasNameConstraintError(leaf, inter, anchor, out status)`: zincir ve eleman durumlarında
-    `HasNotPermitted/HasExcluded/HasNotDefined/HasNotSupportedNameConstraint`, `InvalidNameConstraints`
-    arar; ileti tüm bayrakları yazar.
-  - `ChainRejectsForeignName`: üretim kökü `games.roblox.com`'u zincirler; ara CA altında
-    `games.roblox.com` ad hatası vermez, `www.example.com` ve `evilroblox.com` ad hatası **verir**.
+  - Yeni iç sınıf `ExclusiveChain` (crypt32 P/Invoke): bellek içi bir depoya yalnızca üretim kökünü
+    koyar, `CertCreateCertificateChainEngine` ile `hExclusiveRoot` = bu depo olan geçici bir zincir
+    motoru açar (Windows 7+; ağ erişimi kapalı: `CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL`), zinciri
+    `CertGetCertificateChain` ile kurar, `new X509Chain(ctx)` ile durumları okur, her şeyi `finally`
+    içinde serbest bırakır. Makine/kullanıcı sertifika depoları değişmez.
+  - `HasNameConstraintError(leaf, root, out status)`: `HasNotPermitted/HasExcluded/HasNotDefined/
+    HasNotSupportedNameConstraint`, `InvalidNameConstraints` bayraklarını arar; ileti tüm bayrakları yazar.
+  - `ChainRejectsForeignName`: `games.roblox.com` ad hatası vermez ve kök bu motorda güvenilirdir
+    (`UntrustedRoot` yok); `www.example.com` ve `evilroblox.com` ad kısıtlaması hatası **verir**.
 - Uygulama kodu (`src/`) değişmedi.
 
-**Bilinen sınır:** test, Windows'un bizim kısıtlama baytlarımızı ayrıştırıp uyguladığını ara CA
-üzerinden doğrular; kökte uygulandığını doğrudan doğrulamaz (CryptoAPI bunu yalnızca güvenilen
-kökte yapar). Kök kuruluyken elle doğrulama: `certutil -verify` ile roblox dışı bir yaprak.
+**Önemli:** Bu sürüm de CI'da başarısız olursa ve iletide `UntrustedRoot` yoksa ama ad bayrağı da
+yoksa, Windows **kökteki** ad kısıtlamasını uygulamıyor demektir: U11'in "anahtar sızsa bile yalnızca
+roblox.com" koruması Windows'ta geçersiz olur (kökü kapatınca kaldırma kısmı yine geçerli).
 
 **Derleme:** mono `mcs -langversion:5` ile uygulama ve testler derlendi; mono'da 194 geçti, 7 atlandı,
 6 başarısız (hepsi önceki gibi `CertificateRequest` → `PlatformNotSupportedException`). Asıl doğrulama
