@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| D10 | Çözüldü | 2026-12-12 | D10: dns-doh.ps1 exe --set-dns sarmalayicisi, README Once DNS |
 | U11 (CI düzeltmesi) | Çözüldü (test; 3 commit) | 2026-12-11 | U11: ad kisitlamasi testini yalnizca koke guvenen zincir motoruyla dogrula |
 | U11 | Çözüldü | 2026-12-10 | U11: relay kapaliyken kok CA'yi kaldir, kok ad kisitlamali |
 | K7 | Atlandı (yalnızca `release.yml` değişikliği; günlük ajana yasak) | 2026-12-10 | — |
@@ -19,6 +20,59 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-12 — D10: `dns-doh.ps1` güvenlik kapısını atlamıyor (günlük ajan)
+
+**Madde:** D10 (Önerilen sıra 5). Önceki CI (`4c99b05`, U11 test düzeltmesi) **başarılı**;
+HAFTALIK-ANALIZ'de `gelistirme` için açık hata yok.
+
+**Ne değişti**
+- `dns-doh.ps1`: artık DNS'e kendisi dokunmayan ince bir sarmalayıcı. `NewWRLDPI.exe`'yi betikle aynı
+  klasörde (dağıtım) ya da `build\` altında (depo) arar; bulamazsa çıkış 2. Gerekirse kendini yönetici
+  olarak yeniden başlatır. `NewWRLDPI.exe --set-dns <Server>` (varsayılan `1.1.1.1`; `-Server` yalnızca
+  `1.1.1.1` / `8.8.8.8` / `9.9.9.9`) ya da `-Reset` → `--reset-dns` çalıştırır; exe penceresiz olduğu
+  için standart çıkışı geçici dosyaya yönlendirip iletiyi gösterir, exe'nin çıkış kodunu döndürür.
+  Böylece DoH sondası, yedek (`dns-yedek.ini`), Windows 10 kontrolü ve süreçler arası kilit aynen
+  geçerli; eski doğrudan `netsh` / 1.1.1.1+8.8.8.8 sabitleme ve "tüm arayüzleri DHCP'ye çevir" yolu kalktı.
+- `src/DnsHelper.cs`: yeni `SetDns(primary, secondary, out bool changed)`; eski iki parametreli
+  `SetDns` buna yönlenir. Şablonu olmayan sunucu (ör. yazım hatası) artık hiçbir sistem çağrısından
+  önce net iletiyle reddedilir.
+- `src/Program.cs`: `--set-dns` DNS değiştirilmediyse **çıkış kodu 1** döndürür (önce hep 0'dı);
+  `--set-dns` / `--reset-dns` istisnaları yakalanıp iletilir (çıkış 1). Yeni `WriteCliLine`: iletiyi
+  standart çıkışa UTF-8 yazar (kod sayfasından bağımsız; sarmalayıcı UTF-8 okur). Yardım metni güncellendi.
+- `README.md` "⚠️ Önce DNS": önerilen yol arayüzdeki `DNS: Otomatik`; betik "yönetici gerekir" ve
+  "exe'yi çağırır, aynı sınama/yedek" diye anlatılıyor; komut satırı tablosuna çıkış kodu notu.
+- `paketle.ps1` OKU.txt: DNS betiği bölümü aynı şekilde (yalnızca Windows 11, sınama, yedek).
+- `tests/DnsPolicyTests.cs` (+1): şablonsuz / null sunucuda `changed=false` ve "değiştirilmedi" iletisi.
+
+**Yeni ayar:** yok. `release.yml` (yasak dosya) `dns-doh.ps1`'i paket içeriğinde anmaya devam ediyor;
+dosya pakette kaldığı için bu doğru.
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi. 208 test:
+195 geçti, 7 atlandı (WinDivert.dll yok), 6 başarısız — öncekiyle aynı, `CertificateRequest` mono'da
+desteklenmiyor. Yeni test geçti. PowerShell betiğinin sözdizimi yerelde denetlenemedi (pwsh yok);
+satır satır okundu.
+
+**Windows'ta test**
+1. `test.ps1` → tümü geçmeli (208).
+2. `build.ps1` sonra yönetici olmayan PowerShell'de `powershell -ExecutionPolicy Bypass -File dns-doh.ps1`
+   → UAC istenir; yeni pencerede "DoH sınanıyor…" ve exe iletisi ("DNS şifreli (Windows DoH) olarak
+   ayarlandı: 1.1.1.1, 8.8.8.8.") + "TAMAM". `%ProgramData%\NewWRLDPI\dns-yedek.ini` oluşmalı.
+3. `dns-doh.ps1 -Reset` → "DNS yedekten geri yüklendi …" + "Geri alındı"; önceki DNS ayarınız dönmeli.
+4. DoH'un geçmediği durumu taklit: Windows Güvenlik Duvarı'nda 1.1.1.1:443 giden bağlantıyı engelleyen
+   geçici kural ekleyip betiği çalıştırın → "DNS DEĞİŞTİRİLMEDİ (kod 1)", DNS ayarı değişmemiş olmalı
+   (`Get-DnsClientServerAddress`). Kuralı silin.
+5. Türkçe karakterler (ş, ğ, ı) iletide düzgün görünmeli.
+6. `dns-doh.ps1 -Server 4.4.4.4` → PowerShell parametre doğrulama hatası (ValidateSet).
+
+**Riskler:** `Start-Process -RedirectStandardOutput` ile penceresiz exe'nin çıktısı Windows'ta
+doğrulanmadı; çıktı gelmese bile çıkış kodu ve özet satırı doğru kalır. Exe `requireAdministrator`
+olduğundan betik yönetici değilken doğrudan çalıştırılmaz, önce kendini yükseltir.
+
+**Kalan iş:** sıradaki madde U5 (Önerilen sıra 6: `sc` çıkışı, `--install-service` çıkış kodu,
+`sc failure`).
 
 ---
 

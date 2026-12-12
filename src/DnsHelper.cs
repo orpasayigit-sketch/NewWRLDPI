@@ -565,6 +565,17 @@ namespace NewWRLDPI
         // Komut satiri (--set-dns) girisi: kapidan gecer, yedekler, uygular.
         public static string SetDns(string primary, string secondary)
         {
+            bool changed;
+            return SetDns(primary, secondary, out changed);
+        }
+
+        // changed: DNS gercekten degistirildi mi (--set-dns cikis kodu ve
+        // dns-doh.ps1 sarmalayicisi icin).
+        public static string SetDns(string primary, string secondary, out bool changed)
+        {
+            changed = false;
+            if (DohTemplate(primary) == null)
+                return "DNS değiştirilmedi: " + primary + " için DoH şablonu yok (1.1.1.1, 8.8.8.8 ya da 9.9.9.9 kullanın).";
             if (!IsWindows11())
                 return "DNS değiştirilmedi: Windows DoH yalnızca Windows 11'de var.";
             string detail;
@@ -577,7 +588,9 @@ namespace NewWRLDPI
                 {
                     if (!BackupIfNeeded("doh_windows"))
                         return "DNS değiştirilmedi: mevcut DNS ayarı yedeklenemedi (" + BackupPath + ").";
-                    return SetDohWindows(primary, secondary);
+                    string msg = SetDohWindows(primary, secondary);
+                    changed = true;
+                    return msg;
                 }
             }
             finally { ReleaseCrossProcess(m); }

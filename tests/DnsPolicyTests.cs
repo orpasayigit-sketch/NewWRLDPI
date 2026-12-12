@@ -21,6 +21,20 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("DnsPolicy.OnTeardown: Windows DoH motor kapaliyken erisilemiyorsa geri al", Teardown);
             TestRunner.Add("DnsPolicy.ShouldRevertToBackup: sonda duserse ve DNS bizimse eski ayara don", Revert);
             TestRunner.Add("DnsPolicy.ShouldHealWithoutBackup: yedek yok, DNS bizim, sistem cozmuyor, DHCP DNS cozuyor", Heal);
+            TestRunner.Add("DnsHelper.SetDns: sablonu olmayan sunucu -> degistirmez, changed=false (D10)", SetDns_UnknownServer);
+        }
+
+        // D10: dns-doh.ps1 sarmalayicisi --set-dns cikis koduna bakar. Sablonu
+        // olmayan sunucu hicbir sistem cagrisindan once reddedilmeli.
+        private static void SetDns_UnknownServer()
+        {
+            bool changed = true;
+            string msg = DnsHelper.SetDns("192.0.2.1", "", out changed);
+            Assert.True(!changed, "changed false olmali");
+            Assert.True(msg.IndexOf("değiştirilmedi", StringComparison.Ordinal) >= 0, "ileti: " + msg);
+            changed = true;
+            msg = DnsHelper.SetDns(null, "", out changed);
+            Assert.True(!changed, "null sunucu: changed false olmali");
         }
 
         private static void Stub_NotShipped()

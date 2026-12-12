@@ -64,15 +64,24 @@ Türkiye'de Discord/Roblox engelinin **büyük kısmı DNS kaçırmasıdır:** I
 gibi alan adlarını sahte bir IP'ye (ör. `195.175.254.2`) yönlendirir ve düz DNS (port 53)
 sorgularını da keser. Bu yüzden sadece paket bölme yetmez — **DNS'i şifreli (DoH) yapmak gerekir.**
 
-Tek komutla (yönetici gerekmez, kendisi sorar):
+**Önerilen yol: arayüzdeki DNS: `Otomatik`** (varsayılan). Program Windows 11'in yerleşik DoH
+desteğini açmadan önce DoH sunucusuna gerçekten ulaşılıp ulaşılamadığını **sınar**; ulaşılıyorsa
+eski ayarı yedekleyip DNS'i şifreli yapar (Cloudflare/Google'a **şifreli** gider, ISP göremez),
+ulaşılamıyorsa DNS'e **dokunmaz** — yurt/kurum ağında internet kesilmez (aşağıya bakın).
+**DNS'i geri al** düğmesi yedeği geri yükler. Listede ayrıca `Değiştirme` / `Windows DoH` /
+`Yerel DNS (DoH)` seçenekleri var. Windows DoH yalnızca **Windows 11**'de vardır; Windows 10'da DNS
+değiştirilmez. Ardından uygulamaları tepsiden tamamen kapatıp yeniden açın.
+
+Programı açmadan yalnızca DNS'i ayarlamak isterseniz `dns-doh.ps1` aynı işi komut satırından yapar.
+Betik kendisi DNS'e dokunmaz; yanındaki `NewWRLDPI.exe --set-dns` / `--reset-dns` komutunu çağırır,
+yani aynı sınama ve yedek geçerlidir. **Yönetici gerekir** (betik UAC ile kendisi ister):
 ```powershell
-powershell -ExecutionPolicy Bypass -File dns-doh.ps1
+powershell -ExecutionPolicy Bypass -File dns-doh.ps1            # sına, uygunsa 1.1.1.1 DoH
+powershell -ExecutionPolicy Bypass -File dns-doh.ps1 -Server 9.9.9.9
+powershell -ExecutionPolicy Bypass -File dns-doh.ps1 -Reset     # yedekten geri al
 ```
-Bu, Windows 11'in yerleşik DoH desteğini açar; DNS artık Cloudflare/Google'a **şifreli** gider,
-ISP göremez. Geri almak için `dns-doh.ps1 -Reset`. Arayüzdeki **DNS:** listesi (`Otomatik` /
-`Değiştirme` / `Windows DoH` / `Yerel DNS (DoH)`) aynı işi program içinden yapar; `Otomatik`
-önce DoH'un gerçekten çalıştığını sınar, çalışmıyorsa DNS'e **dokunmaz** (aşağıya bakın).
-Ardından uygulamaları tepsiden tamamen kapatıp yeniden açın.
+DoH sınaması geçmezse betik "DNS DEĞİŞTİRİLMEDİ" yazar ve çıkış kodu 1 olur
+(`NewWRLDPI.exe --set-dns` de değişiklik yapmadığında 1 döndürür).
 
 ## Yurt / kurum ağları (dış DNS engelli, VPN yok)
 
@@ -219,7 +228,7 @@ GitHub Actions derlemesi de her gönderimde bu testleri çalıştırır.
 | `--background` | Penceresiz çalışır (Görev Yöneticisi'nden sonlandırılana kadar) |
 | `--service` | Windows servisi olarak çalışır (SCM çağırır) |
 | `--install-service` / `--uninstall-service` | Servisi kurar / kaldırır |
-| `--set-dns <ip>` / `--reset-dns` | DNS'i Windows DoH olarak ayarlar (önce erişim sınanır, eski ayar `%ProgramData%\NewWRLDPI\dns-yedek.ini`'ye yedeklenir) / yedekten ya da otomatiğe geri alır |
+| `--set-dns <ip>` / `--reset-dns` | DNS'i Windows DoH olarak ayarlar (önce erişim sınanır, eski ayar `%ProgramData%\NewWRLDPI\dns-yedek.ini`'ye yedeklenir); değişmezse çıkış kodu 1 / yedekten ya da otomatiğe geri alır |
 | `--tani` | Ağ tanısı yapar, exe yanına `tani-raporu.txt` yazar ve özeti mesaj kutusunda gösterir (bkz. "Yurt / kurum ağları") |
 | `--help` | Yardım |
 

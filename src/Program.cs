@@ -49,13 +49,36 @@ namespace NewWRLDPI
                     return 0;
 
                 case "--set-dns":
-                    Console.WriteLine(DnsHelper.SetDns(args.Length > 1 ? args[1] : "1.1.1.1",
-                        args.Length > 2 ? args[2] : ""));
-                    return 0;
+                {
+                    // Cikis kodu: 0 = DNS degistirildi, 1 = degistirilmedi (kapi
+                    // gecmedi / yedeklenemedi). dns-doh.ps1 bunu denetler.
+                    bool changed;
+                    string msg;
+                    try
+                    {
+                        msg = DnsHelper.SetDns(args.Length > 1 ? args[1] : "1.1.1.1",
+                            args.Length > 2 ? args[2] : "", out changed);
+                    }
+                    catch (Exception ex)
+                    {
+                        msg = "DNS değiştirilemedi: " + ex.Message;
+                        changed = false;
+                    }
+                    WriteCliLine(msg);
+                    return changed ? 0 : 1;
+                }
 
                 case "--reset-dns":
-                    Console.WriteLine(DnsHelper.ResetDns());
-                    return 0;
+                    try
+                    {
+                        WriteCliLine(DnsHelper.ResetDns());
+                        return 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        WriteCliLine("DNS geri alınamadı: " + ex.Message);
+                        return 1;
+                    }
 
                 case "--tani":
                     return RunDiagCli();
@@ -183,6 +206,21 @@ namespace NewWRLDPI
             }
         }
 
+        // Komut satiri iletisini standart cikisa UTF-8 olarak yazar. Exe penceresiz
+        // (winexe) oldugu icin cikis yalnizca yonlendirildiginde (dns-doh.ps1
+        // Start-Process -RedirectStandardOutput, ya da "> dosya") gorunur; kod
+        // sayfasina bagli kalmamak icin kodlama sabittir.
+        private static void WriteCliLine(string msg)
+        {
+            try
+            {
+                var w = new System.IO.StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
+                w.WriteLine(msg);
+                w.Flush();
+            }
+            catch { }
+        }
+
         private static void PrintHelp()
         {
             string help =
@@ -193,7 +231,7 @@ namespace NewWRLDPI
                 "  NewWRLDPI.exe --service       Windows servisi olarak calisir\n" +
                 "  NewWRLDPI.exe --install-service    Servisi Program Files'a kurar ve baslatir\n" +
                 "  NewWRLDPI.exe --uninstall-service  Servisi kaldirir\n" +
-                "  NewWRLDPI.exe --set-dns 1.1.1.1    DNS'i Windows DoH olarak ayarlar (erisilebiliyorsa)\n" +
+                "  NewWRLDPI.exe --set-dns 1.1.1.1    DNS'i Windows DoH olarak ayarlar (erisilebiliyorsa; degismezse cikis kodu 1)\n" +
                 "  NewWRLDPI.exe --reset-dns          DNS'i yedekten / otomatige geri alir\n" +
                 "  NewWRLDPI.exe --tani               Ag tanisi yapar, tani-raporu.txt yazar\n\n" +
                 "Not: Yonetici haklari gereklidir.";

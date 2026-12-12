@@ -64,8 +64,11 @@ TARAYICIDA ACILIYOR AMA UYGULAMA (Discord/Roblox) ACILMIYORSA
   4) Hicbiri gecmezse bu klasorde olusan tarama-sonucu.txt dosyasini gelistiriciye
      iletin (https://github.com/orpasayigit-sketch/NewWRLDPI/issues).
 
-DNS'I AYRICA DUZELTMEK ISTERSENIZ (opsiyonel)
-  dns-doh.ps1 dosyasina sag tik -> "PowerShell ile calistir".
+DNS'I PROGRAMI ACMADAN AYARLAMAK ISTERSENIZ (opsiyonel, yalnizca Windows 11)
+  Cogu kullanici icin gerekmez: arayuzde "DNS: Otomatik" ayni isi yapar.
+  dns-doh.ps1 dosyasina sag tik -> "PowerShell ile calistir" (yonetici ister).
+  Betik NewWRLDPI.exe --set-dns komutunu cagirir: once DoH sinanir, gecmezse
+  DNS DEGISTIRILMEZ; eski ayar yedeklenir.
   Geri almak:  powershell -ExecutionPolicy Bypass -File dns-doh.ps1 -Reset
 
 GEREKSINIM
