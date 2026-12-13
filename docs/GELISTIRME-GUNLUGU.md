@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| U5 | Çözüldü | 2026-12-13 | U5: sc cikisini denetle, servis cikis kodu, sc failure |
 | D10 | Çözüldü | 2026-12-12 | D10: dns-doh.ps1 exe --set-dns sarmalayicisi, README Once DNS |
 | U11 (CI düzeltmesi) | Çözüldü (test; 3 commit) | 2026-12-11 | U11: ad kisitlamasi testini yalnizca koke guvenen zincir motoruyla dogrula |
 | U11 | Çözüldü | 2026-12-10 | U11: relay kapaliyken kok CA'yi kaldir, kok ad kisitlamali |
@@ -20,6 +21,71 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-13 — U5: servis kurulumu `sc` sonucunu denetliyor (günlük ajan)
+
+**Madde:** U5 (Önerilen sıra 6). Önceki CI (`e6c42de`, D10) **başarılı**; HAFTALIK-ANALIZ'de
+(son rapor 2026-12-07) `gelistirme` için açık hata yok.
+
+**Ne değişti**
+- Yeni `src/ScPolicy.cs` (saf): `sc.exe` çıkış kodlarının (Win32 hata kodu) yorumu —
+  `CreateOk` (0), `StartOk` (0, 1056 zaten çalışıyor), `DeleteOk` (0, 1060 yok, 1072 silinecek),
+  `FailureArgs`, Türkçe `Hint` (5 yetki, 1053, 1058, 1060, 1072 services.msc açık, 1073) ve `Describe`.
+- `src/ServiceMode.cs` `ServiceControl`:
+  - `RunSc(args, out code)`: çıkış kodunu döndürür; süreç başlamaz ya da 15 sn'de bitmezse `-1`
+    (önceki imza kaldı, kodu yok sayar). `Process.Start` istisnası artık yakalanıp iletiye çevriliyor.
+  - `Install(out bool ok)`: `sc create` başarısızsa "Servis kurulamadı" + kod/ipucu/sc çıktısı
+    (önce yine "kuruldu ve başlatıldı" diyordu). Ardından **`sc failure NewWRLDPI reset= 86400
+    actions= restart/5000/restart/10000/restart/60000`** (çökme sonrası yeniden başlatma; ayarlanamazsa
+    yalnızca uyarı). `sc start` başarısızsa ya da servis 20 sn içinde `Running` olmazsa (OnStart hatası:
+    WinDivert, "motor zaten çalışıyor" …) "kuruldu ama başlatılamadı / çalışmıyor" + Olay Görüntüleyicisi
+    ipucu, `ok=false`. `failureflag` bilinçli olarak ayarlanmadı: OnStart hatası çökme sayılmaz, servis
+    döngüde yeniden başlatılmaz.
+  - `Uninstall(out bool ok)`: `sc delete` sonucu denetlenir (1060 "zaten kurulu değil", 1072 "Windows
+    silecek"). Silinemezse (servis hâlâ kayıtlı/çalışıyor olabilir) hosts, kök CA ve kurulum klasörüne
+    **dokunulmaz**.
+- `src/Program.cs`: `--install-service` artık servis kurulup çalışmıyorsa **çıkış kodu 1**;
+  `--uninstall-service` silinemezse 1 (önce hep 0) ve istisnaları yakalar. İleti `WriteCliLine` (UTF-8).
+- `src/MainForm.cs` `ServiceAction`: başarısızlıkta mesaj kutusu "Servis hatası" başlığı ve hata simgesiyle.
+- `guncelle.ps1`: exe çıktısını geçici dosyaya yönlendirip gösterir; çıkış kodu 0 değilse kırmızı ileti
+  ve `exit 1` (önce hata yazıp yine yeşil "TAMAM" diyordu).
+- `README.md`: servis maddesi (denetim + otomatik yeniden başlatma), komut satırı tablosuna çıkış kodları,
+  `guncelle.ps1` açıklaması.
+- `tests/ScPolicyTests.cs` (+6), `test.ps1` `$underTest` listesine `ScPolicy.cs`.
+
+**Yeni ayar:** yok (`sc failure` her kurulumda doğrudan uygulanır; hata düzeltmesi niteliğinde).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi. 214 test:
+201 geçti, 7 atlandı (WinDivert.dll yok), 6 başarısız — öncekiyle aynı, `CertificateRequest` mono'da
+desteklenmiyor. Yeni 6 test geçti. `guncelle.ps1` sözdizimi yerelde denetlenemedi (pwsh yok); satır satır
+okundu, `dns-doh.ps1`'deki çalışan yönlendirme deseni kopyalandı.
+
+**Windows'ta test**
+1. `test.ps1` → tümü geçmeli (214).
+2. Yönetici PowerShell: `guncelle.ps1` → servis iletisi girintili görünmeli, sonunda yeşil "TAMAM".
+   `sc qfailure NewWRLDPI` → `RESTART -- Delay = 5000/10000/60000 ms`, `RESET_PERIOD 86400`.
+3. Çökme: Görev Yöneticisi > Ayrıntılar'dan servis sürecini (`NewWRLDPI.exe`, SYSTEM) sonlandırın →
+   ~5 sn sonra `Get-Service NewWRLDPI` yine `Running`.
+4. Hata yolu: arayüzde **Başlat** ile motoru çalışır bırakın; ayrı bir yönetici PowerShell'de
+   `.\build\NewWRLDPI.exe --install-service > s.txt; $LASTEXITCODE` → servis kilide takılır,
+   `s.txt` "kuruldu ama çalışmıyor (durum: Stopped)" demeli, çıkış kodu **1**. Sonra arayüzde Durdur,
+   `Start-Service NewWRLDPI`.
+5. `services.msc` açıkken "Servisi kaldır" ve hemen "Servis olarak kur": 1072 durumunda ipucu
+   ("services.msc … pencerelerini kapatıp") görünmeli.
+6. `--uninstall-service` iki kez: ikincisi "Servis zaten kurulu değil", çıkış kodu 0.
+
+**Bilinen riskler**
+- Arayüzden kurulumda `WaitRunning` en fazla 20 sn pencereyi bekletir (önceden de `StopAndDelete` 15 sn
+  bekletebiliyordu). OnStart normalde ~1 sn'de biter.
+- `sc.exe`'nin hata kodunu çıkış kodu olarak döndürdüğüne güveniliyor (belgelenmiş davranış); farklı
+  çıkarsa yalnızca ileti yanlış "başarısız" der, servis kurulumu yine yapılmış olur.
+- Kaldırma başarısızsa hosts/kök CA artık temizlenmiyor (önce koşulsuz deneniyordu); bu durumda servis
+  hâlâ çalışıyor olabileceği için bilinçli.
+
+**Kalan iş:** sıradaki madde M14 (Önerilen sıra 7: relay istemci zaman aşımı, ThreadPool, SNI izin listesi,
+yaprak sertifika sınırı), ardından M13, U10.
 
 ---
 

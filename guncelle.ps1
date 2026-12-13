@@ -63,8 +63,26 @@ Write-Host "3/4  Servis kuruluyor (Program Files'a kopyalanir)..." -ForegroundCo
 # Servis SYSTEM olarak calistigi icin kullanici tarafindan yazilabilir build\
 # klasorunden degil, %ProgramFiles%\NewWRLDPI icinden calistirilir. Kopyalama
 # ve servis kaydini exe'nin kendisi yapar (config.ini de tasinir).
-$p = Start-Process -FilePath $exe -ArgumentList '--install-service' -Wait -PassThru
-if ($p.ExitCode -ne 0) { Write-Host "Servis kurulumu basarisiz (kod $($p.ExitCode))." -ForegroundColor Red }
+# Exe penceresiz (winexe); iletisini gormek icin standart cikis dosyaya yonlendirilir.
+# Cikis kodu 0 = servis kuruldu VE calisiyor (sc ciktisi exe icinde denetlenir).
+$outFile = [IO.Path]::GetTempFileName()
+$code = 1
+try {
+    $p = Start-Process -FilePath $exe -ArgumentList '--install-service' -Wait -PassThru -NoNewWindow `
+        -RedirectStandardOutput $outFile
+    $code = $p.ExitCode
+    $msg = [IO.File]::ReadAllText($outFile, [Text.Encoding]::UTF8).Trim()
+    if ($msg) { Write-Host ("   " + ($msg -replace "`n", "`n   ")) }
+} catch {
+    Write-Host "NewWRLDPI.exe calistirilamadi: $($_.Exception.Message)" -ForegroundColor Red
+} finally {
+    Remove-Item $outFile -Force -ErrorAction SilentlyContinue
+}
+if ($code -ne 0) {
+    Write-Host ""
+    Write-Host "Servis kurulumu basarisiz (kod $code). Yukaridaki iletiye bakin." -ForegroundColor Red
+    exit 1
+}
 
 Write-Host "4/4  Servis durumu kontrol ediliyor..." -ForegroundColor Cyan
 Start-Sleep -Milliseconds 800

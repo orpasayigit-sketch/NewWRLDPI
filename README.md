@@ -23,7 +23,9 @@ basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurul
      — Servis SYSTEM yetkisiyle çalıştığı için kurulumda `NewWRLDPI.exe`, `WinDivert.dll`,
      `WinDivert64.sys` ve `config.ini` yalnızca yöneticilerin yazabildiği
      `C:\Program Files\NewWRLDPI` klasörüne kopyalanır ve servis oradan çalışır.
-     Kaldırırken bu klasör de silinir.
+     Kaldırırken bu klasör de silinir. Kurulum `sc` sonucunu ve servisin gerçekten çalışmaya
+     başladığını denetler; başarısızsa sebebi (hata kodu + ipucu) gösterir. Servis çökerse
+     Windows onu 5 sn, 10 sn ve 60 sn sonra kendiliğinden yeniden başlatır (`sc failure`).
 - **Tek örnek kilidi** — Motor aynı anda yalnızca bir yerde (arayüz, arka plan ya da servis)
   çalışır; ikincisi başlatılmak istenirse uyarı verilir. (Servis kurulurken veya "Arka planda
   çalıştır" denince penceredeki motor kendiliğinden durdurulur.)
@@ -227,7 +229,7 @@ GitHub Actions derlemesi de her gönderimde bu testleri çalıştırır.
 | *(yok)* | Grafik arayüzü açar |
 | `--background` | Penceresiz çalışır (Görev Yöneticisi'nden sonlandırılana kadar) |
 | `--service` | Windows servisi olarak çalışır (SCM çağırır) |
-| `--install-service` / `--uninstall-service` | Servisi kurar / kaldırır |
+| `--install-service` / `--uninstall-service` | Servisi kurar ve başlatır / kaldırır. Çıkış kodu: `0` = servis kuruldu ve çalışıyor / kaldırıldı (ya da zaten yoktu), `1` = başarısız (ileti standart çıkışa yazılır, ör. `> sonuc.txt`) |
 | `--set-dns <ip>` / `--reset-dns` | DNS'i Windows DoH olarak ayarlar (önce erişim sınanır, eski ayar `%ProgramData%\NewWRLDPI\dns-yedek.ini`'ye yedeklenir); değişmezse çıkış kodu 1 / yedekten ya da otomatiğe geri alır |
 | `--tani` | Ağ tanısı yapar, exe yanına `tani-raporu.txt` yazar ve özeti mesaj kutusunda gösterir (bkz. "Yurt / kurum ağları") |
 | `--help` | Yardım |
@@ -278,7 +280,8 @@ Kodda değişiklik sonrası (veya ilk kurulumda), **yönetici PowerShell** ile:
 powershell -ExecutionPolicy Bypass -File guncelle.ps1
 ```
 Bu betik: eski servisi/süreçleri durdurur → yeniden derler → dosyaları `C:\Program Files\NewWRLDPI`
-klasörüne kopyalayıp servisi oradan kurar ve başlatır.
+klasörüne kopyalayıp servisi oradan kurar ve başlatır. Servis kurulamaz ya da çalışmaya
+başlamazsa sebebini yazar ve "TAMAM" demeden çıkış kodu 1 ile durur.
 
 ---
 

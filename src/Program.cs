@@ -32,21 +32,33 @@ namespace NewWRLDPI
                     return RunBackground();
 
                 case "--install-service":
+                    // Cikis kodu: 0 = servis kuruldu ve calisiyor, 1 = kurulamadi ya
+                    // da baslatilamadi (U5). guncelle.ps1 bunu denetler.
                     try
                     {
-                        Console.WriteLine(ServiceControl.Install());
-                        return 0;
+                        bool ok;
+                        WriteCliLine(ServiceControl.Install(out ok));
+                        return ok ? 0 : 1;
                     }
                     catch (Exception ex)
                     {
-                        // Cikis kodu guncelle.ps1 tarafindan denetlenir.
-                        Console.WriteLine("Servis kurulamadi: " + ex.Message);
+                        WriteCliLine("Servis kurulamadi: " + ex.Message);
                         return 1;
                     }
 
                 case "--uninstall-service":
-                    Console.WriteLine(ServiceControl.Uninstall());
-                    return 0;
+                    // Cikis kodu: 0 = kaldirildi (ya da zaten yoktu), 1 = kaldirilamadi.
+                    try
+                    {
+                        bool ok;
+                        WriteCliLine(ServiceControl.Uninstall(out ok));
+                        return ok ? 0 : 1;
+                    }
+                    catch (Exception ex)
+                    {
+                        WriteCliLine("Servis kaldirilamadi: " + ex.Message);
+                        return 1;
+                    }
 
                 case "--set-dns":
                 {
@@ -229,8 +241,8 @@ namespace NewWRLDPI
                 "  NewWRLDPI.exe                 Grafik arayuzu acar\n" +
                 "  NewWRLDPI.exe --background    Penceresiz calisir (kapatilana kadar)\n" +
                 "  NewWRLDPI.exe --service       Windows servisi olarak calisir\n" +
-                "  NewWRLDPI.exe --install-service    Servisi Program Files'a kurar ve baslatir\n" +
-                "  NewWRLDPI.exe --uninstall-service  Servisi kaldirir\n" +
+                "  NewWRLDPI.exe --install-service    Servisi Program Files'a kurar ve baslatir (basarisizsa cikis kodu 1)\n" +
+                "  NewWRLDPI.exe --uninstall-service  Servisi kaldirir (basarisizsa cikis kodu 1)\n" +
                 "  NewWRLDPI.exe --set-dns 1.1.1.1    DNS'i Windows DoH olarak ayarlar (erisilebiliyorsa; degismezse cikis kodu 1)\n" +
                 "  NewWRLDPI.exe --reset-dns          DNS'i yedekten / otomatige geri alir\n" +
                 "  NewWRLDPI.exe --tani               Ag tanisi yapar, tani-raporu.txt yazar\n\n" +

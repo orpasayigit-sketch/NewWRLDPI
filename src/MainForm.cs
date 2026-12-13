@@ -749,9 +749,11 @@ namespace NewWRLDPI
             }
             try
             {
-                string msg = install ? ServiceControl.Install() : ServiceControl.Uninstall();
+                bool ok;
+                string msg = install ? ServiceControl.Install(out ok) : ServiceControl.Uninstall(out ok);
                 AppendLog(msg);
-                MessageBox.Show(msg, "Servis", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(msg, ok ? "Servis" : "Servis hatası", MessageBoxButtons.OK,
+                    ok ? MessageBoxIcon.Information : MessageBoxIcon.Error);
             }
             catch (Exception ex)
             {

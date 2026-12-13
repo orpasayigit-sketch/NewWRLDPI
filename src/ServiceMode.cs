@@ -143,24 +143,45 @@ namespace NewWRLDPI
 
         private static string RunSc(string args)
         {
-            var psi = new ProcessStartInfo("sc.exe", args)
+            int code;
+            return RunSc(args, out code);
+        }
+
+        // sc.exe'yi calistirir; ciktiyi dondurur, cikis kodunu (Win32 hata kodu,
+        // 0 = basarili) code'a yazar. Surec baslatilamaz ya da 15 sn icinde
+        // bitmezse code = ScPolicy.SC_NOT_RUN.
+        private static string RunSc(string args, out int code)
+        {
+            code = ScPolicy.SC_NOT_RUN;
+            try
             {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            using (var p = Process.Start(psi))
+                var psi = new ProcessStartInfo("sc.exe", args)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using (var p = Process.Start(psi))
+                {
+                    string o = p.StandardOutput.ReadToEnd();
+                    string e = p.StandardError.ReadToEnd();
+                    if (p.WaitForExit(15000)) code = p.ExitCode;
+                    return (o + e).Trim();
+                }
+            }
+            catch (Exception ex)
             {
-                string o = p.StandardOutput.ReadToEnd();
-                string e = p.StandardError.ReadToEnd();
-                p.WaitForExit(15000);
-                return (o + e).Trim();
+                return "sc.exe calistirilamadi: " + ex.Message;
             }
         }
 
-        public static string Install()
+        // Servisi kurar ve baslatir. ok = servis kuruldu VE calisiyor (U5:
+        // sc ciktisi artik denetleniyor; --install-service bunu cikis koduna
+        // cevirir). Dosya kopyalama gibi sc disi hatalar istisna olarak atilir.
+        public static string Install(out bool ok)
         {
+            ok = false;
             string name = DpiService.SERVICE_NAME;
             string srcDir = AppConfig.AppContextDir();
             string dstDir = InstallDir;
@@ -192,20 +213,78 @@ namespace NewWRLDPI
             string exe = Path.Combine(dstDir, "NewWRLDPI.exe");
             // binPath, --service argumani ile exe'yi isaret eder. Ic tirnaklar kacisli.
             string bin = "\\\"" + exe + "\\\" --service";
-            string created = RunSc("create " + name + " binPath= \"" + bin + "\" start= auto DisplayName= \"NewWRLDPI DPI Engel Asma\"");
+            int code;
+            string created = RunSc("create " + name + " binPath= \"" + bin + "\" start= auto DisplayName= \"NewWRLDPI DPI Engel Asma\"", out code);
+            if (!ScPolicy.CreateOk(code))
+                return "Servis kurulamadı.\n" + ScPolicy.Describe("sc create", code, created);
+
             RunSc("description " + name + " \"Giden TLS/HTTP istek paketlerini bolerek DPI engellemesini asar.\"");
-            string start = RunSc("start " + name);
-            return "Servis kuruldu ve baslatildi.\n" +
-                "Konum: " + dstDir + "\n" +
-                "(Servis ayarlari bu klasordeki config.ini'den okunur; ayar degistirince servisi yeniden kurun.)\n" +
-                created + "\n" + start;
+
+            // Cokme sonrasi otomatik yeniden baslatma. Ayarlanamazsa kurulum
+            // yine gecerli; yalnizca uyari eklenir.
+            string warn = "";
+            string fail = RunSc(ScPolicy.FailureArgs(name), out code);
+            if (code != 0)
+                warn = "\nUyarı: çökme sonrası yeniden başlatma ayarlanamadı. " + ScPolicy.Describe("sc failure", code, fail);
+
+            string start = RunSc("start " + name, out code);
+            string info = "Konum: " + dstDir + "\n" +
+                "(Servis ayarlari bu klasordeki config.ini'den okunur; ayar degistirince servisi yeniden kurun.)";
+            if (!ScPolicy.StartOk(code))
+                return "Servis kuruldu ama başlatılamadı.\n" + info + "\n" +
+                    ScPolicy.Describe("sc start", code, start) + warn;
+
+            // sc start, OnStart bitmeden doner; motor baslatilamazsa (orn.
+            // WinDivert yuklenemedi, motor zaten calisiyor) servis hemen durur.
+            string state = WaitRunning(name, 20);
+            if (state != null)
+                return "Servis kuruldu ama çalışmıyor (durum: " + state + ").\n" + info + "\n" +
+                    "Sebep için Olay Görüntüleyicisi > Windows Günlükleri > Uygulama (kaynak NewWRLDPI) kaydına bakın." + warn;
+
+            ok = true;
+            return "Servis kuruldu ve baslatildi.\n" + info + warn;
         }
 
-        public static string Uninstall()
+        // Servisin Running durumuna gecmesini en fazla seconds sn bekler.
+        // Calisiyorsa null, degilse son durumun adini dondurur.
+        private static string WaitRunning(string name, int seconds)
+        {
+            try
+            {
+                using (var sc = new ServiceController(name))
+                {
+                    try { sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(seconds)); }
+                    catch (System.ServiceProcess.TimeoutException) { }
+                    sc.Refresh();
+                    if (sc.Status == ServiceControllerStatus.Running) return null;
+                    return sc.Status.ToString();
+                }
+            }
+            catch (InvalidOperationException ex) { return "sorgulanamadi: " + ex.Message; }
+            catch (System.ComponentModel.Win32Exception ex) { return "sorgulanamadi: " + ex.Message; }
+        }
+
+        // Servisi durdurup siler, artiklari temizler. ok = servis silindi
+        // (ya da zaten yoktu).
+        public static string Uninstall(out bool ok)
         {
             string name = DpiService.SERVICE_NAME;
-            string del = StopAndDelete(name);
-            string msg = "Servis durduruldu ve kaldirildi.\n" + del;
+            int code;
+            string del = StopAndDelete(name, out code);
+            ok = ScPolicy.DeleteOk(code);
+            string msg;
+            if (code == ScPolicy.ERROR_SERVICE_DOES_NOT_EXIST)
+                msg = "Servis zaten kurulu değil.";
+            else if (code == ScPolicy.ERROR_SERVICE_MARKED_FOR_DELETE)
+                msg = "Servis durduruldu; Windows onu açık pencereler kapanınca silecek.\n" + ScPolicy.Hint(code);
+            else if (ok)
+                msg = "Servis durduruldu ve kaldirildi.\n" + del;
+            else
+                msg = "Servis kaldırılamadı.\n" + ScPolicy.Describe("sc delete", code, del);
+
+            // Servis hala kayitliysa (orn. yetki yok) calisiyor olabilir; relay'in
+            // kullandigi hosts/kok CA'ya ve kurulum klasorune dokunma.
+            if (!ok) return msg;
 
             // Roblox erisimi artiklari: hosts yonlendirmesini kaldir, yerel kök CA'yi sil.
             try { HostsFile.RemoveDefault(); } catch { }
@@ -232,8 +311,15 @@ namespace NewWRLDPI
             return Path.Combine(srcDir, file);
         }
 
-        // Servisi durdurup (durana kadar en fazla 15 sn bekleyerek) siler.
         private static string StopAndDelete(string name)
+        {
+            int code;
+            return StopAndDelete(name, out code);
+        }
+
+        // Servisi durdurup (durana kadar en fazla 15 sn bekleyerek) siler.
+        // code = "sc delete" cikis kodu.
+        private static string StopAndDelete(string name, out int code)
         {
             try
             {
@@ -249,7 +335,7 @@ namespace NewWRLDPI
             catch (InvalidOperationException) { /* servis yok ya da durdurulamadi */ }
             catch (System.ServiceProcess.TimeoutException) { }
             catch (System.ComponentModel.Win32Exception) { }
-            return RunSc("delete " + name);
+            return RunSc("delete " + name, out code);
         }
 
         // Servis sureci durduktan sonra exe/surucu dosyasi kisa bir sure kilitli
