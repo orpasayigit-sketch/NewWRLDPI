@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M14 | Çözüldü | 2026-12-14 | M14: relay istemci zaman asimi, SNI izin listesi, yaprak siniri |
 | U5 | Çözüldü | 2026-12-13 | U5: sc cikisini denetle, servis cikis kodu, sc failure |
 | D10 | Çözüldü | 2026-12-12 | D10: dns-doh.ps1 exe --set-dns sarmalayicisi, README Once DNS |
 | U11 (CI düzeltmesi) | Çözüldü (test; 3 commit) | 2026-12-11 | U11: ad kisitlamasi testini yalnizca koke guvenen zincir motoruyla dogrula |
@@ -21,6 +22,60 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-14 — M14: relay kaynak sınırları (günlük ajan)
+
+**Madde:** M14 (Önerilen sıra 7). Önceki CI (`c66e33a`, U5) **başarılı**; HAFTALIK-ANALIZ'de
+(son rapor 2026-12-07) `gelistirme` için açık hata yok.
+
+**Ne değişti**
+- `src/TlsRelay.cs`
+  - `RelayPolicy.IsAllowedSni(IList<string>, string)` (saf) + `IsAllowedSni(string)` →
+    `HostsFile.DefaultHosts`. `Handle`, SNI listede değilse yaprak sertifika üretmeden bağlantıyı
+    kapatır, günlüğe "<ad> Roblox listesinde değil" yazar. Takma ad kaynağı
+    (`clientsettingscdn.roblox.com`) zaten listede.
+  - `Handle`: `client.ReceiveTimeout = HandshakeTimeoutMs` (10 sn) ClientHello okuma + yerel TLS el
+    sıkışması boyunca; el sıkışmadan sonra `0`'a döner (aktarımda önceki davranış: zaman aşımı yok).
+  - `AcceptLoop`: `ThreadPool.QueueUserWorkItem` yerine bağlantı başına kendi arka plan iş parçacığı;
+    aynı anda en fazla `MaxConnections` (256) bağlantı (`Interlocked` sayaç), fazlası hemen kapatılır.
+  - Aktarım: sunucu→istemci yönü ayrı iş parçacığında, istemci→sunucu yönü bağlantının kendi iş
+    parçacığında (`Pump` doğrudan), sonra `t2.Join()`. Bağlantı başına 3 yerine 2 iş parçacığı,
+    ThreadPool hiç bloke edilmez.
+- `src/CertAuthority.cs`: `MaxLeaves = 64`, saf `CanAddLeaf(count)`; `GetLeaf` sınır doluysa ve ad
+  önbellekte yoksa `null` döndürür (relay bağlantıyı kapatır, günlüğe "sertifika üretilemedi (sınır)").
+  İzin listesi 35 ad olduğu için normalde hiç dolmaz.
+- `tests/TlsRelayTests.cs` (+3): izin listesi (tüm `DefaultHosts`, harf/nokta, alt alan, ön ek
+  benzerliği, boş/null), `CanAddLeaf` sınırı ve listenin sınıra sığması.
+- `README.md` "Roblox erişimi": izin listesi, 10 sn el sıkışma ve 256 bağlantı sınırı.
+
+**Yeni ayar:** yok (sağlamlık düzeltmesi; listedeki adlar için davranış değişmez).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi. 217 test:
+204 geçti, 7 atlandı (WinDivert.dll yok), 6 başarısız — öncekiyle aynı, `CertificateRequest` mono'da
+desteklenmiyor. Yeni 3 test geçti.
+
+**Windows'ta test**
+1. `test.ps1` → tümü geçmeli (217).
+2. `roblox_relay=1` ile Başlat; tarayıcıda `www.roblox.com` açılıp giriş yapılabilmeli, Roblox Player
+   açılmalı (v1.4.3 ile fark olmamalı).
+3. İzin listesi: PowerShell'de
+   `curl.exe -v --resolve example.com:443:127.0.0.1 https://example.com` → bağlantı kapanmalı,
+   günlükte "relay: example.com Roblox listesinde değil" görünmeli.
+4. Zaman aşımı: `$c = New-Object Net.Sockets.TcpClient('127.0.0.1',443)` açıp hiçbir şey
+   göndermeyin; ~10 sn sonra `$c.GetStream().Read((New-Object byte[] 1),0,1)` → `0` (sunucu kapattı).
+5. Uzun açık bağlantılarla (Roblox oyunu + birkaç sekme) aynı anda Bağlantı testi / DNS uygulama
+   gecikmesiz çalışmalı.
+
+**Bilinen riskler**
+- Roblox yeni bir ad kullanırsa (listede yoksa) relay artık o adı kapatır; önceden de hosts'ta
+  olmayan ad relay'e zaten gelmezdi, yani pratikte yalnızca elle hosts düzenleyenleri etkiler.
+- İstemci 10 sn'de el sıkışmayı bitiremezse (çok yavaş makine) bağlantı kesilir; tarayıcı yeniden dener.
+- 256 bağlantı sınırı aşılırsa yeni bağlantılar sessizce kapatılır (günlüğe yazılmaz; taşmada
+  günlüğü doldurmamak için bilinçli).
+
+**Kalan iş:** sıradaki madde M13 (ipv6 + relay filtresi), ardından U10.
 
 ---
 

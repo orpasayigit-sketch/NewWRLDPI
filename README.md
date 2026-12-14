@@ -157,7 +157,10 @@ Roblox'a özel bir yol eklendi — **"Roblox erişimi (deneysel)"** onay kutusu 
   karşılar, gerçek Roblox sunucusuna **sahte bir SNI** ile çıkar (güvenlik duvarı geçer), sunucunun
   **gerçek** sertifikasını doğrular (zincir güvenilir olmalı ve sertifikadaki adlar gerçek Roblox
   adını kapsamalı; uyuşmazsa bağlantı kesilir ve günlüğe "sertifika adı uyuşmuyor" yazılır) ve
-  içeriği aktarır. Sunucu içeriği `Host` başlığına göre verir.
+  içeriği aktarır. Sunucu içeriği `Host` başlığına göre verir. Aracı yalnızca `hosts`'a yazdığı
+  Roblox adlarına hizmet eder (başka bir adla gelen bağlantı kapatılır, günlüğe "Roblox listesinde
+  değil" yazılır); 10 sn içinde el sıkışmayan bağlantıyı keser ve aynı anda en fazla 256 bağlantı
+  kabul eder.
 - **"Servisi kaldır"** bu kök sertifikayı ve `hosts` yönlendirmesini kaldırır. Kutu **işaretsizken**
   Başlat'a basıldığında (ya da servis/arka plan `roblox_relay=0` ile başladığında) da kalan kök
   sertifika, anahtar dosyası ve `hosts` kaydı kaldırılır; günlükte "Roblox erişimi kapalı: Yerel kök

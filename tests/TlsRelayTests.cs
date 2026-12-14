@@ -20,6 +20,9 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("RelayPolicy.CertCoversHost: alakasiz alan / bos liste reddedilir", CoversUnrelated);
             TestRunner.Add("RelayPolicy.ParseSanDnsNames: DER dNSName girdileri", ParseSan);
             TestRunner.Add("RelayPolicy.ParseSanDnsNames: bozuk / kesik veri cokmez", ParseSanBroken);
+            TestRunner.Add("RelayPolicy.IsAllowedSni: hosts listesindeki adlar kabul", AllowedSniListed);
+            TestRunner.Add("RelayPolicy.IsAllowedSni: liste disi / bos ad reddedilir", AllowedSniRejected);
+            TestRunner.Add("CertAuthority.CanAddLeaf: yaprak onbellek siniri", LeafCap);
         }
 
         private static void CoversExact()
@@ -119,6 +122,33 @@ namespace NewWRLDPI.Tests
             Assert.False(RelayPolicy.AcceptsServerCert(true, "E=support@fortinet.com, CN=FG4H0FT, O=Fortinet"), "FortiGate reddedilir");
             Assert.False(RelayPolicy.AcceptsServerCert(false, "CN=api.roblox.com Sectigo"), "gecersiz zincir reddedilir");
             Assert.False(RelayPolicy.AcceptsServerCert(true, "CN=NewWRLDPI Local Root, O=NewWRLDPI"), "kendi kökümüz reddedilir");
+        }
+
+        private static void AllowedSniListed()
+        {
+            Assert.True(RelayPolicy.IsAllowedSni("www.roblox.com"), "www.roblox.com");
+            Assert.True(RelayPolicy.IsAllowedSni("WWW.Roblox.COM."), "harf + sondaki nokta");
+            Assert.True(RelayPolicy.IsAllowedSni("clientsettingscdn.roblox.com"), "takma ad kaynagi listede");
+            foreach (string h in HostsFile.DefaultHosts)
+                Assert.True(RelayPolicy.IsAllowedSni(h), "hosts adi: " + h);
+        }
+
+        private static void AllowedSniRejected()
+        {
+            Assert.False(RelayPolicy.IsAllowedSni("www.example.com"), "alakasiz alan");
+            Assert.False(RelayPolicy.IsAllowedSni("evil.www.roblox.com"), "alt alan listede degil");
+            Assert.False(RelayPolicy.IsAllowedSni("roblox.com.evil.net"), "on ek benzerligi");
+            Assert.False(RelayPolicy.IsAllowedSni(""), "bos");
+            Assert.False(RelayPolicy.IsAllowedSni((string)null), "null");
+            Assert.False(RelayPolicy.IsAllowedSni(null, "www.roblox.com"), "liste null");
+        }
+
+        private static void LeafCap()
+        {
+            Assert.True(CertAuthority.CanAddLeaf(0), "bos onbellek");
+            Assert.True(CertAuthority.CanAddLeaf(CertAuthority.MaxLeaves - 1), "sinirin bir alti");
+            Assert.False(CertAuthority.CanAddLeaf(CertAuthority.MaxLeaves), "sinirda");
+            Assert.True(HostsFile.DefaultHosts.Length < CertAuthority.MaxLeaves, "hosts listesi sinira sigar");
         }
     }
 }

@@ -165,6 +165,24 @@ namespace NewWRLDPI
             return true;
         }
 
+        // M14: Relay yalnizca hosts ile kendisine yonlendirdigimiz adlara hizmet eder. Baska bir
+        // SNI (yerel bir surecin 127.0.0.1:443'e elle baglanmasi vb.) icin yaprak sertifika
+        // uretilmez; boylece sertifika onbellegi ve diske yazilan anahtarlar sinirli kalir.
+        public static bool IsAllowedSni(IList<string> allowed, string sni)
+        {
+            if (allowed == null) return false;
+            string h = NormalizeName(sni);
+            if (h.Length == 0) return false;
+            foreach (string a in allowed)
+                if (NormalizeName(a) == h) return true;
+            return false;
+        }
+
+        public static bool IsAllowedSni(string sni)
+        {
+            return IsAllowedSni(HostsFile.DefaultHosts, sni);
+        }
+
         // Sertifikadaki SAN DNS adlari (uzanti yoksa bos liste -> ad denetimi gecemez).
         public static List<string> SanDnsNamesOf(X509Certificate2 cert)
         {
@@ -184,6 +202,13 @@ namespace NewWRLDPI
         private readonly Action<string> _log;
         private TcpListener _listener;
         private volatile bool _running;
+        private int _active;   // M14: acik relay baglantisi sayisi (Interlocked)
+
+        // M14: El sikisma (ClientHello + yerel TLS) bitene kadar istemciden okuma zaman asimi.
+        public const int HandshakeTimeoutMs = 10000;
+        // M14: Ayni anda en fazla bu kadar baglanti; fazlasi hemen kapatilir. Tarayici + Roblox
+        // normalde birkac on baglanti acar; sinir yalnizca kacak/kotu niyetli yerel istemciye karsi.
+        public const int MaxConnections = 256;
 
         public int Port { get; private set; }
         public string LastServerCertIssuer;   // tani/log icin
@@ -220,8 +245,27 @@ namespace NewWRLDPI
                 TcpClient c;
                 try { c = _listener.AcceptTcpClient(); }
                 catch { break; }
+                if (Interlocked.Increment(ref _active) > MaxConnections)
+                {
+                    Interlocked.Decrement(ref _active);
+                    try { c.Close(); } catch { }
+                    continue;
+                }
+                // M14: ThreadPool yerine kendi arka plan is parcacigi; uzun omurlu baglantilar
+                // ThreadPool'u (DnsHelper.Apply, Baglanti testi) tuketmez.
                 var cc = c;
-                ThreadPool.QueueUserWorkItem(_ => Handle(cc));
+                var t = new Thread(() =>
+                {
+                    try { Handle(cc); }
+                    finally { Interlocked.Decrement(ref _active); }
+                });
+                t.IsBackground = true;
+                try { t.Start(); }
+                catch
+                {
+                    Interlocked.Decrement(ref _active);
+                    try { cc.Close(); } catch { }
+                }
             }
         }
 
@@ -247,11 +291,14 @@ namespace NewWRLDPI
             try
             {
                 client.NoDelay = true;
+                // M14: veri gondermeyen yerel baglanti is parcacigini suresiz tutmasin.
+                client.ReceiveTimeout = HandshakeTimeoutMs;
                 var raw = client.GetStream();
                 byte[] hello = ReadClientHello(raw);
                 if (hello == null) { client.Close(); return; }
                 string sni = SniTools.ParseClientHelloSni(hello, hello.Length);
                 if (string.IsNullOrEmpty(sni)) { _log("relay: SNI okunamadı, bağlantı kapatıldı."); client.Close(); return; }
+                if (!RelayPolicy.IsAllowedSni(sni)) { _log("relay: " + sni + " Roblox listesinde değil, bağlantı kapatıldı."); client.Close(); return; }
 
                 // CDN onundeki (Akamai/CloudFront) adlar icin: giden baglantiyi Roblox'un kendi
                 // edge'ine cevir (sahte-SNI orada calisir) ve istemci->sunucu yonunde Host basligini
@@ -267,7 +314,11 @@ namespace NewWRLDPI
                 var replay = new PrefixStream(hello, raw);
                 var clientTls = new SslStream(replay, false);
                 var leaf = _ca.GetLeaf(sni);
+                if (leaf == null) { _log("relay: " + sni + " için sertifika üretilemedi (sınır), bağlantı kapatıldı."); client.Close(); return; }
                 clientTls.AuthenticateAsServer(leaf, false, SslProtocols.Tls12, false);
+                // El sikisma bitti: aktarim sirasinda istemci uzun sure sessiz kalabilir
+                // (onceki davranis: zaman asimi yok).
+                client.ReceiveTimeout = 0;
 
                 // Sunucu tarafi: sahte SNI ile gercek Roblox'a baglan, GERCEK sertifikayi dogrula.
                 outTcp = new TcpClient();
@@ -316,10 +367,12 @@ namespace NewWRLDPI
 
                 // Iki yonlu aktarim. Istemci->sunucu yonunde (yalnizca) Host yeniden yazilabilir.
                 HostRewriter rw = rewriteHost ? new HostRewriter(sni, outHost) : null;
-                var t1 = new Thread(() => Pump(clientTls, serverTls, rw)); t1.IsBackground = true;
+                // M14: sunucu->istemci yonu ayri is parcaciginda, istemci->sunucu yonu bu (zaten
+                // baglantiya ozel) is parcacigida; baglanti basina 2 is parcacigi, ThreadPool'suz.
                 var t2 = new Thread(() => Pump(serverTls, clientTls, null)); t2.IsBackground = true;
-                t1.Start(); t2.Start();
-                t1.Join(); t2.Join();
+                t2.Start();
+                Pump(clientTls, serverTls, rw);
+                t2.Join();
             }
             catch (Exception ex) { _log("relay hata: " + ex.Message); }
             finally { Close(client, outTcp); }

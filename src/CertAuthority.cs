@@ -233,6 +233,16 @@ namespace NewWRLDPI
             }
         }
 
+        // M14: onbellekteki yaprak sertifika ust siniri (her biri diske yazilan bir anahtar).
+        // Relay yalnizca HostsFile.DefaultHosts adlarina hizmet ettigi icin normalde asilmaz.
+        public const int MaxLeaves = 64;
+
+        public static bool CanAddLeaf(int cachedCount)
+        {
+            return cachedCount < MaxLeaves;
+        }
+
+        // Sinir dolmussa ve ad onbellekte yoksa null dondurur (cagiran baglantiyi kapatir).
         public X509Certificate2 GetLeaf(string host)
         {
             if (string.IsNullOrEmpty(host)) host = "unknown.invalid";
@@ -240,6 +250,7 @@ namespace NewWRLDPI
             {
                 X509Certificate2 c;
                 if (_leaves.TryGetValue(host, out c)) return c;
+                if (!CanAddLeaf(_leaves.Count)) return null;
                 var root = EnsureRoot();
                 var ephemeral = MakeLeaf(root, host);
                 // SslStream (sunucu) ozel anahtara SChannel uzerinden erisir; gecici bellek
