@@ -97,6 +97,14 @@ v1.3.0'dan itibaren program **DNS'i değiştirmeden önce sınar; sınama geçme
 - **Sınama:** `Otomatik` ve `Windows DoH` modlarında önce seçili çözümleyiciye (ör. 1.1.1.1)
   Windows'un yapacağı DoH isteğinin aynısı gönderilir. Yanıt gelmiyorsa DNS'e dokunulmaz;
   günlükte `DNS değiştirilmedi: …` satırı görünür ve internet olduğu gibi kalır.
+- **Kayıt doğrulaması:** Windows DoH kaydı (`netsh dns add encryption … autoupgrade=yes`)
+  `netsh dns show encryption` ile okunup doğrulanır. Windows 11'de 1.1.1.1/8.8.8.8/9.9.9.9
+  otomatik yükseltme kapalı olarak hazır gelir; `add` başarısızsa kayıt `set` ile güncellenir.
+  Şablon kayıtlı görünmüyorsa ya da otomatik yükseltme kapalı kalıyorsa arayüzlerin DNS'ine
+  dokunulmaz ve günlükte `DNS değiştirilmedi: Windows DoH kaydı yapılamadı …` yazar (aksi hâlde
+  sorgular düz UDP 53 ile gider, ekranda ise "şifreli" görünürdü). İkincil ya da IPv6 sunucunun
+  kaydı doğrulanamazsa yalnızca o sunucu kullanılmaz (`Uyarı: …`). Başarılı satır
+  `DNS şifreli (Windows DoH) olarak ayarlandı ve kayıt doğrulandı: … (n/m arayüz)` biçimindedir.
 - **Yedek:** DNS değiştirilecekse mevcut ayar (arayüz başına, DHCP/statik)
   `%ProgramData%\NewWRLDPI\dns-yedek.ini` dosyasına yazılır (arayüz, servis ve komut satırı aynı
   yedeği görür). Programın kendi yazdığı sunucular (1.1.1.1 vb.) asla "orijinal ayar" diye
@@ -274,6 +282,7 @@ servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI`
 | Bir site hâlâ açılmıyor | Profili değiştirin ya da bölme pozisyonunu deneyin (örn. `1`, `1,3`, `2`). |
 | **Program başlayınca internet tamamen kesildi** (yurt/okul/iş ağı) | Eski sürüm DNS'i sınamadan 1.1.1.1'e çevirmişti. Programı yeniden açın (açılışta bozuk DNS'i kendisi geri alır: yedek varsa yedekten, yoksa DHCP DNS'i yanıt veriyorsa DHCP'ye) ya da **"DNS'i geri al"** / `--reset-dns` çalıştırın. v1.3.0+ DNS'i değiştirmeden önce sınar. |
 | **Günlükte `DNS değiştirilmedi: …`** | Hata değil: ağ DoH çözümleyicisine erişimi kesiyor, program da interneti kesmemek için DNS'e dokunmadı. **"Tanı (rapor)"** ile engel türünü ölçün. |
+| **Günlükte `DNS değiştirilmedi: Windows DoH kaydı yapılamadı`** | `netsh` DoH şablonunu kaydedemedi ya da otomatik yükseltmeyi açamadı; DNS bilerek değiştirilmedi. Yönetici komut isteminde `netsh dns show encryption server=1.1.1.1` çıktısını issue ile gönderin. |
 | **Yurt/okul ağında Discord/Roblox açılmıyor** | Önce **"Tanı (rapor)"**. `ozet.engel_turu` "SNI engeli" ise **"Otomatik bul"**; "DNS sinkhole" ise `Otomatik` modu; "IP engeli" ise raporu issue ile gönderin. Satırın sonundaki `[imza: …]` güvenlik duvarının markasıdır (ör. FortiGate). |
 
 ## Güncelleme / yeniden kurulum

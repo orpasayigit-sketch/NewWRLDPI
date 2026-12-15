@@ -122,6 +122,109 @@ namespace NewWRLDPI
         }
     }
 
+    // D12: "netsh dns show encryption server=<ip>" ciktisinin sonucu.
+    internal enum DohRegState
+    {
+        Verified,          // sablon kayitli, otomatik yukseltme acik
+        AutoUpgradeOff,    // sablon kayitli ama otomatik yukseltme kapali (duz UDP 53 gider)
+        NotRegistered,     // ciktida sablon yok (kayit yok / baska sablon)
+        Unknown            // sablon var, otomatik yukseltme satiri okunamadi (yerellestirilmis cikti)
+    }
+
+    // D12: netsh ciktisini yorumlayan saf yardimcilar (test edilir).
+    internal static class NetshDoh
+    {
+        // Ornek (Ingilizce Windows 11):
+        //   Encryption settings for 1.1.1.1
+        //   ------------------------------------------
+        //   DNS-over-HTTPS template          : https://cloudflare-dns.com/dns-query
+        //   Auto-upgrade                     : yes
+        //   UDP-fallback                     : no
+        // Etiketler Windows diline gore degisebilir; once etikete, bulunamazsa sablon
+        // satirindan sonraki ilk "etiket : deger" satirina (netsh sirasi) bakilir.
+        public static DohRegState ParseShowEncryption(string output, string template)
+        {
+            if (string.IsNullOrEmpty(output) || string.IsNullOrEmpty(template)) return DohRegState.NotRegistered;
+            string[] lines = output.Replace("\r", "").Split('\n');
+            int tplLine = -1;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].IndexOf(template, StringComparison.OrdinalIgnoreCase) >= 0) { tplLine = i; break; }
+            }
+            if (tplLine < 0) return DohRegState.NotRegistered;
+
+            // 1) etikete gore (Ingilizce "Auto-upgrade", Turkce olasi "Otomatik yukseltme")
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string label, value;
+                if (!SplitLabel(lines[i], out label, out value)) continue;
+                if (!IsAutoUpgradeLabel(label)) continue;
+                int v = ParseYesNo(value);
+                if (v > 0) return DohRegState.Verified;
+                if (v == 0) return DohRegState.AutoUpgradeOff;
+                return DohRegState.Unknown;
+            }
+            // 2) konuma gore: sablon satirindan sonraki ilk "etiket : deger" satiri
+            for (int i = tplLine + 1; i < lines.Length; i++)
+            {
+                string label, value;
+                if (!SplitLabel(lines[i], out label, out value)) continue;
+                int v = ParseYesNo(value);
+                if (v > 0) return DohRegState.Verified;
+                if (v == 0) return DohRegState.AutoUpgradeOff;
+                return DohRegState.Unknown;
+            }
+            return DohRegState.Unknown;
+        }
+
+        private static bool SplitLabel(string line, out string label, out string value)
+        {
+            label = ""; value = "";
+            if (line == null) return false;
+            int c = line.IndexOf(':');
+            if (c <= 0) return false;
+            label = line.Substring(0, c).Trim();
+            value = line.Substring(c + 1).Trim();
+            return label.Length > 0 && value.Length > 0;
+        }
+
+        private static bool IsAutoUpgradeLabel(string label)
+        {
+            string l = label.ToLowerInvariant().Replace("-", "").Replace(" ", "");
+            if (l.IndexOf("autoupgrade", StringComparison.Ordinal) >= 0) return true;
+            if (l.IndexOf("otomatik", StringComparison.Ordinal) >= 0 &&
+                (l.IndexOf("yükselt", StringComparison.Ordinal) >= 0 || l.IndexOf("yukselt", StringComparison.Ordinal) >= 0))
+                return true;
+            return false;
+        }
+
+        // 1 = acik, 0 = kapali, -1 = taninmadi.
+        public static int ParseYesNo(string value)
+        {
+            if (value == null) return -1;
+            string v = value.Trim().ToLowerInvariant();
+            switch (v)
+            {
+                case "yes": case "evet": case "true": case "enabled": case "etkin":
+                case "açık": case "acik": case "on": case "1":
+                    return 1;
+                case "no": case "hayır": case "hayir": case "false": case "disabled":
+                case "devre dışı": case "devre disi": case "kapalı": case "kapali": case "off": case "0":
+                    return 0;
+                default:
+                    return -1;
+            }
+        }
+
+        // Kayit arayuze uygulanabilir mi? Bilinen "kapali"/"kayitsiz" reddedilir; yerellestirilmis
+        // ciktida otomatik yukseltme okunamazsa (Unknown) sablon kayitli oldugu icin kabul edilir
+        // ve cagiran uyari yazar.
+        public static bool Usable(DohRegState st)
+        {
+            return st == DohRegState.Verified || st == DohRegState.Unknown;
+        }
+    }
+
     internal sealed class DnsApplyResult
     {
         public DnsMode Requested;
@@ -298,8 +401,9 @@ namespace NewWRLDPI
                                 res.Message = "DNS değiştirilmedi: mevcut DNS ayarı yedeklenemedi (" + BackupPath + ").";
                                 break;
                             }
-                            res.ModeApplied = DnsMode.DohWindows;
-                            res.Message = SetDohWindows(cfg.DnsPrimary, cfg.DnsSecondary);
+                            bool applied;
+                            res.Message = SetDohWindows(cfg.DnsPrimary, cfg.DnsSecondary, out applied);
+                            res.ModeApplied = applied ? DnsMode.DohWindows : DnsMode.System;
                             break;
                         case DnsMode.LocalStub:
                             res.ModeApplied = DnsMode.System;
@@ -512,6 +616,14 @@ namespace NewWRLDPI
 
         private static string RunNetsh(string args)
         {
+            int code;
+            return RunNetsh(args, out code);
+        }
+
+        // D12: cikis kodu da doner (0 = basarili; zaman asimi / okunamazsa -1).
+        private static string RunNetsh(string args, out int exitCode)
+        {
+            exitCode = -1;
             var psi = new ProcessStartInfo("netsh", args)
             {
                 UseShellExecute = false,
@@ -523,7 +635,10 @@ namespace NewWRLDPI
             {
                 string o = pr.StandardOutput.ReadToEnd();
                 string e = pr.StandardError.ReadToEnd();
-                pr.WaitForExit(10000);
+                if (pr.WaitForExit(10000))
+                {
+                    try { exitCode = pr.ExitCode; } catch { exitCode = -1; }
+                }
                 return (o + e).Trim();
             }
         }
@@ -588,9 +703,7 @@ namespace NewWRLDPI
                 {
                     if (!BackupIfNeeded("doh_windows"))
                         return "DNS değiştirilmedi: mevcut DNS ayarı yedeklenemedi (" + BackupPath + ").";
-                    string msg = SetDohWindows(primary, secondary);
-                    changed = true;
-                    return msg;
+                    return SetDohWindows(primary, secondary, out changed);
                 }
             }
             finally { ReleaseCrossProcess(m); }
@@ -598,28 +711,81 @@ namespace NewWRLDPI
 
         // Windows 11 yerlesik DoH: sablonlari kaydet (autoupgrade=yes, udpfallback=no),
         // arayuzlerin DNS'ini statik yap. validate=no: netsh ulasilamayan sunucuda takilmasin.
-        private static string SetDohWindows(string primary, string secondary)
+        // D12: kayit "netsh dns show encryption" ile dogrulanmadan arayuze dokunulmaz (yoksa
+        // arayuz duz UDP 53 ile 1.1.1.1'e gider ama kullanici "sifreli" gorur). applied = en az
+        // bir arayuzun DNS'i gercekten degisti.
+        private static string SetDohWindows(string primary, string secondary, out bool applied)
         {
+            applied = false;
             if (string.IsNullOrEmpty(secondary))
                 secondary = primary == "1.1.1.1" ? "8.8.8.8" : "1.1.1.1";
 
-            RegisterDoh(primary);
-            RegisterDoh(secondary);
+            string detail;
+            if (!RegisterDoh(primary, DohTemplate(primary), out detail))
+                return "DNS değiştirilmedi: Windows DoH kaydı yapılamadı (" + primary + ": " + detail + ").";
+            var warn = new List<string>();
+            if (detail.Length > 0) warn.Add(primary + ": " + detail);
 
-            var ifs = GetConnectedInterfaces();
-            foreach (var ni in ifs)
+            // Ikincil dogrulanamazsa arayuze yazilmaz (sifresiz yedek sunucu = sizinti).
+            bool useSecondary = false;
+            if (secondary != primary)
             {
-                RunNetsh("interface ip set dns name=\"" + ni.Name + "\" static " + primary + " primary validate=no");
-                RunNetsh("interface ip add dns name=\"" + ni.Name + "\" " + secondary + " index=2 validate=no");
+                useSecondary = RegisterDoh(secondary, DohTemplate(secondary), out detail);
+                if (!useSecondary) warn.Add("ikincil " + secondary + " kullanılmadı (" + detail + ")");
+                else if (detail.Length > 0) warn.Add(secondary + ": " + detail);
             }
 
-            // IPv6 DNS'i de sifreli Cloudflare'e ayarla (v6 sizintisini onle).
-            RegisterDohV6("2606:4700:4700::1111");
+            var ifs = GetConnectedInterfaces();
+            if (ifs.Count == 0)
+                return "DNS değiştirilmedi: bağlı ağ arayüzü bulunamadı.";
+            int okIfs = 0;
+            var okList = new List<NetworkInterface>();
             foreach (var ni in ifs)
-                RunNetsh("interface ipv6 set dns name=\"" + ni.Name + "\" static 2606:4700:4700::1111 primary validate=no");
+            {
+                int code;
+                string o = RunNetsh("interface ip set dns name=\"" + ni.Name + "\" static " + primary + " primary validate=no", out code);
+                if (code != 0) { warn.Add(ni.Name + ": DNS ayarlanamadı (" + Short(o, code) + ")"); continue; }
+                okIfs++;
+                okList.Add(ni);
+                if (useSecondary)
+                {
+                    o = RunNetsh("interface ip add dns name=\"" + ni.Name + "\" " + secondary + " index=2 validate=no", out code);
+                    if (code != 0) warn.Add(ni.Name + ": ikincil DNS eklenemedi (" + Short(o, code) + ")");
+                }
+            }
+            if (okIfs == 0)
+            {
+                // Hicbir arayuz degismedi: kayitli sablonlar zararsiz, DNS eski hâlinde.
+                return "DNS değiştirilmedi: hiçbir arayüze DNS yazılamadı. " + string.Join("; ", warn.ToArray());
+            }
+            applied = true;
+
+            // IPv6 DNS'i de sifreli Cloudflare'e ayarla (v6 sizintisini onle). Kayit
+            // dogrulanamazsa v6 DNS'e dokunulmaz (eski hâlinde kalir; duz UDP ile Cloudflare'a gitmez).
+            const string v6 = "2606:4700:4700::1111";
+            if (RegisterDoh(v6, "https://cloudflare-dns.com/dns-query", out detail))
+            {
+                foreach (var ni in okList)
+                {
+                    int code;
+                    string o = RunNetsh("interface ipv6 set dns name=\"" + ni.Name + "\" static " + v6 + " primary validate=no", out code);
+                    if (code != 0) warn.Add(ni.Name + ": IPv6 DNS ayarlanamadı (" + Short(o, code) + ")");
+                }
+            }
+            else warn.Add("IPv6 DNS değiştirilmedi (" + detail + ")");
 
             FlushDns();
-            return "DNS şifreli (Windows DoH) olarak ayarlandı: " + primary + ", " + secondary + ".";
+            string msg = "DNS şifreli (Windows DoH) olarak ayarlandı ve kayıt doğrulandı: " + primary
+                + (useSecondary ? ", " + secondary : "") + " (" + okIfs + "/" + ifs.Count + " arayüz).";
+            if (warn.Count > 0) msg += " Uyarı: " + string.Join("; ", warn.ToArray());
+            return msg;
+        }
+
+        private static string Short(string output, int code)
+        {
+            string o = (output ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+            if (o.Length > 120) o = o.Substring(0, 120) + "…";
+            return "netsh kod " + code + (o.Length > 0 ? ": " + o : "");
         }
 
         // Yerel stub modu: tum arayuzler 127.0.0.1 / ::1 (yurt agi bunu engelleyemez).
@@ -638,16 +804,44 @@ namespace NewWRLDPI
             FlushDns();
         }
 
-        private static void RegisterDoh(string ip)
+        // D12: sablonu kaydet ve dogrula. "add" basarisizsa (Windows 11'de 1.1.1.1 vb. zaten
+        // autoupgrade=no ile kayitli gelir) ya da dogrulama otomatik yukseltmeyi kapali
+        // gosterirse "set" ile guncellenir. true = arayuze yazilabilir; detail bos degilse uyari.
+        private static bool RegisterDoh(string ip, string tpl, out string detail)
         {
-            string tpl = DohTemplate(ip);
-            if (tpl == null) return;
-            RunNetsh("dns add encryption server=" + ip + " dohtemplate=" + tpl + " autoupgrade=yes udpfallback=no");
-        }
-
-        private static void RegisterDohV6(string ip)
-        {
-            RunNetsh("dns add encryption server=" + ip + " dohtemplate=https://cloudflare-dns.com/dns-query autoupgrade=yes udpfallback=no");
+            detail = "";
+            if (tpl == null) { detail = "DoH şablonu yok"; return false; }
+            string opts = " dohtemplate=" + tpl + " autoupgrade=yes udpfallback=no";
+            int code;
+            RunNetsh("dns add encryption server=" + ip + opts, out code);
+            bool setTried = false;
+            if (code != 0)
+            {
+                RunNetsh("dns set encryption server=" + ip + opts, out code);
+                setTried = true;
+            }
+            string shown = RunNetsh("dns show encryption server=" + ip);
+            DohRegState st = NetshDoh.ParseShowEncryption(shown, tpl);
+            if (!NetshDoh.Usable(st) && !setTried)
+            {
+                RunNetsh("dns set encryption server=" + ip + opts, out code);
+                shown = RunNetsh("dns show encryption server=" + ip);
+                st = NetshDoh.ParseShowEncryption(shown, tpl);
+            }
+            switch (st)
+            {
+                case DohRegState.Verified:
+                    return true;
+                case DohRegState.Unknown:
+                    detail = "şablon kayıtlı, otomatik yükseltme netsh çıktısından okunamadı";
+                    return true;
+                case DohRegState.AutoUpgradeOff:
+                    detail = "otomatik yükseltme kapalı kaldı";
+                    return false;
+                default:
+                    detail = "şablon kaydı görünmüyor (" + Short(shown, code) + ")";
+                    return false;
+            }
         }
 
         private static void FlushDns()

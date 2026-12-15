@@ -242,10 +242,22 @@ namespace NewWRLDPI
             return cachedCount < MaxLeaves;
         }
 
+        // Onbellek anahtari ve sertifika adi: bosluk ve sondaki nokta atilir, kucuk harfe cevrilir.
+        // Boylece "WwW.roblox.com" / "www.roblox.com." gibi varyantlar MaxLeaves sinirini
+        // dolduramaz (HAFTALIK-ANALIZ 2026-12-14, M14 takibi).
+        public static string LeafKey(string host)
+        {
+            if (host == null) return "unknown.invalid";
+            string h = host.Trim();
+            while (h.EndsWith(".", StringComparison.Ordinal)) h = h.Substring(0, h.Length - 1);
+            h = h.ToLowerInvariant();
+            return h.Length == 0 ? "unknown.invalid" : h;
+        }
+
         // Sinir dolmussa ve ad onbellekte yoksa null dondurur (cagiran baglantiyi kapatir).
         public X509Certificate2 GetLeaf(string host)
         {
-            if (string.IsNullOrEmpty(host)) host = "unknown.invalid";
+            host = LeafKey(host);
             lock (_gate)
             {
                 X509Certificate2 c;

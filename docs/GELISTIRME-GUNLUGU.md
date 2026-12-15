@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| D12 (+ M14 takibi: `GetLeaf` anahtarı) | Çözüldü | 2026-12-15 | D12: netsh DoH kaydini dogrula, GetLeaf anahtarini normallestir |
 | M14 | Çözüldü | 2026-12-14 | M14: relay istemci zaman asimi, SNI izin listesi, yaprak siniri |
 | U5 | Çözüldü | 2026-12-13 | U5: sc cikisini denetle, servis cikis kodu, sc failure |
 | D10 | Çözüldü | 2026-12-12 | D10: dns-doh.ps1 exe --set-dns sarmalayicisi, README Once DNS |
@@ -22,6 +23,66 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-15 — D12: Windows DoH kaydını doğrula + M14 takibi (günlük ajan)
+
+**Madde:** Önerilen sıra 0 (HAFTALIK-ANALIZ 2026-12-14, `gelistirme` takip düzeltmesi) ve 1 (D12).
+Önceki CI (`5bfe62f`, M14) **başarılı**.
+
+**Ne değişti**
+- `src/CertAuthority.cs` (M14 takibi): saf `LeafKey(host)` — boşluk ve sondaki nokta(lar) atılır,
+  küçük harfe çevrilir; `GetLeaf` önbelleği ve yaprak sertifika adı bu anahtarı kullanır. Not:
+  sözlük zaten `OrdinalIgnoreCase` idi (büyük/küçük harf varyantları zaten tek girdiydi); asıl açık
+  `www.roblox.com.` (sondaki nokta, izin listesinden geçiyor) varyantıydı: 35 ad × 2 = 70 > 64.
+- `src/DnsHelper.cs` (D12):
+  - Yeni saf sınıf `NetshDoh` + `DohRegState` (Verified / AutoUpgradeOff / NotRegistered / Unknown):
+    `ParseShowEncryption(output, template)` önce etikete (`Auto-upgrade`, `Otomatik yükseltme`),
+    bulamazsa şablon satırından sonraki ilk `etiket : değer` satırına (netsh sırası) bakar;
+    `ParseYesNo` (yes/no/evet/hayır…), `Usable`.
+  - `RunNetsh(args, out exitCode)` aşırı yüklemesi (eski imza korunuyor).
+  - `RegisterDoh(ip, tpl, out detail)`: `add` → başarısızsa `set` → `show` ile doğrula → hâlâ
+    kullanılamazsa bir kez `set` + `show`. `RegisterDohV6` kaldırıldı (aynı fonksiyon).
+  - `SetDohWindows(primary, secondary, out applied)`: birincil kayıt doğrulanmazsa **arayüzlere
+    dokunmadan** `DNS değiştirilmedi: Windows DoH kaydı yapılamadı (…)` döner. İkincil/IPv6 kaydı
+    doğrulanmazsa yalnızca o sunucu yazılmaz (uyarı). `interface ip set dns` çıkış kodu
+    denetlenir; hiçbir arayüz değişmezse `applied=false`. Başarı iletisi artık
+    `… ve kayıt doğrulandı: 1.1.1.1, 8.8.8.8 (n/m arayüz).` (+ varsa `Uyarı: …`).
+  - `Apply`: `ModeApplied` yalnızca `applied` ise `DohWindows` (değilse Teardown geri alma denemez);
+    `SetDns(…, out changed)`: `changed = applied` (`--set-dns` / `dns-doh.ps1` çıkış kodu doğru).
+- `tests/NetshDohTests.cs` (+7), `tests/CertAuthorityTests.cs` (+1 `LeafKey`), `tests/TestRunner.cs`.
+- `README.md`: "Kayıt doğrulaması" maddesi ve sorun giderme satırı.
+
+**Yeni ayar:** yok (hata düzeltmesi; kayıt başarılıysa davranış aynı).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi. 225 test:
+212 geçti, 7 atlandı (WinDivert.dll yok), 6 başarısız — öncekiyle aynı (`CertificateRequest` mono'da
+yok). Yeni 8 test geçti.
+
+**Windows'ta test (yönetici komut istemi, Windows 11)**
+1. `test.ps1` → tümü geçmeli (225).
+2. Önce `netsh dns show encryption server=1.1.1.1` çıktısını not edin (Türkçe Windows'ta etiketler
+   ne yazıyor? Bu, ayrıştırıcının etiket/konum yolunu doğrular).
+3. `NewWRLDPI.exe --set-dns 1.1.1.1` → `… ve kayıt doğrulandı: 1.1.1.1, 8.8.8.8 (n/m arayüz).`
+   ve çıkış kodu 0; ardından `netsh dns show encryption server=1.1.1.1` → otomatik yükseltme
+   **evet/yes** olmalı. `Uyarı: … otomatik yükseltme netsh çıktısından okunamadı` görünürse 2.
+   adımdaki çıktıyı bildirin (Unknown yolu; DNS yine uygulanır).
+4. Yeniden kayıt yolu: `netsh dns set encryption server=1.1.1.1 dohtemplate=https://cloudflare-dns.com/dns-query autoupgrade=no udpfallback=no`
+   ile otomatik yükseltmeyi kapatın, sonra `--set-dns 1.1.1.1` → yine "kayıt doğrulandı" demeli ve
+   `show encryption` otomatik yükseltmeyi **açık** göstermeli (`add` başarısız → `set`).
+5. `--reset-dns` → DNS yedekten geri gelmeli.
+
+**Bilinen riskler**
+- Türkçe Windows'ta `show encryption` etiketleri/değerleri tahmin edilemeyen bir dildeyse sonuç
+  `Unknown` olur ve DNS yine uygulanır (uyarıyla). Bilinçli: yanlış "doğrulanamadı" yüzünden tüm
+  Türkçe Windows'larda DoH'un kapanmasından daha az zararlı. Değer açıkça "hayır/no" ise uygulanmaz.
+- `interface ip set dns` sıfır olmayan kodla dönüp yine de ayarı yazdıysa `applied=false` olur;
+  DNS "bizim" ve yedek var, bu yüzden açılış kurtarması/"DNS'i geri al" yine çalışır.
+- HAFTALIK-ANALIZ'in U11 notu (Firefox'a elle aktarılan `.crt`) için README'de Firefox bölümü yok;
+  eklenmedi (uydurma talimat yazmamak için). Proje sahibi isterse ayrı madde olmalı.
+
+**Kalan iş:** sıradaki madde D13 (açılışta ağ yokken DoH'u geri alma), ardından M13.
 
 ---
 

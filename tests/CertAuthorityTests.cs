@@ -18,6 +18,7 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("CertAuthority.DerTlv: uzun bicim uzunluk", DerLongLength);
             TestRunner.Add("CertAuthority.MakeRoot: kritik ad kisitlamasi tasir", RootHasNameConstraints);
             TestRunner.Add("CertAuthority: kisitlamali kök roblox disi yapragi dogrulamaz", ChainRejectsForeignName);
+            TestRunner.Add("CertAuthority.LeafKey: harf/nokta/bosluk varyantlari ayni anahtar", LeafKeyNormalizes);
         }
 
         private static void MakeRoot()
@@ -261,6 +262,17 @@ namespace NewWRLDPI.Tests
                     if (store != IntPtr.Zero) CertCloseStore(store, 0);
                 }
             }
+        }
+
+        private static void LeafKeyNormalizes()
+        {
+            Assert.Equal("www.roblox.com", CertAuthority.LeafKey("www.roblox.com"), "duz");
+            Assert.Equal("www.roblox.com", CertAuthority.LeafKey("WwW.RoBlox.COM"), "buyuk harf");
+            Assert.Equal("www.roblox.com", CertAuthority.LeafKey("www.roblox.com."), "sondaki nokta");
+            Assert.Equal("www.roblox.com", CertAuthority.LeafKey(" wWw.roblox.com. "), "bosluk + nokta");
+            Assert.Equal("unknown.invalid", CertAuthority.LeafKey(null), "null");
+            Assert.Equal("unknown.invalid", CertAuthority.LeafKey(""), "bos");
+            Assert.Equal("unknown.invalid", CertAuthority.LeafKey(" . "), "yalniz nokta");
         }
     }
 }
