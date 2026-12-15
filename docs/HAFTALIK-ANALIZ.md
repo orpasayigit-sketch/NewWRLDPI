@@ -3,6 +3,68 @@
 Haftalık eksiklik bildirimi görevinin raporu. En yeni hafta en üstte; yalnızca son 8 hafta tutulur.
 Madde ayrıntıları için [EKSIKLER.md](EKSIKLER.md).
 
+## 2026-12-14 haftası
+
+**İncelenen:** `main` `8c8f230` (v1.4.2 kodu; bu hafta `main`'e kod girmedi) · `gelistirme` `5bfe62f` (13 commit önde)
+
+### Özet
+
+`main` bir hafta boyunca yerinde saydı. Günlük ajan ise geçen haftanın güvenlik listesinin neredeyse tamamını `gelistirme`'de çözdü: M12, U9, U11, D10, U5 ve M14. Altısı da incelemede birleştirilebilir çıktı, CI son dört gönderimde yeşil. **En önemli bulgu:** bu düzeltmeler kullanıcıya hâlâ ulaşmadı. Yayımlanmış v1.4.3, `main`'de olmayan `6d3e6ba` commit'inden çıktı ve relay'in sertifika adını denetlememe açığını (M12) taşıyor. `gelistirme`'nin denenip birleştirilmesi ve yeni sürüm çıkarılması bu haftanın asıl işi. `main`'in taze okumasında 7 yeni eksik bulundu; en önemlisi D12: Windows DoH kurulumunda `netsh`'in sonucuna hiç bakılmıyor.
+
+### Bu hafta bildirilen eksikler
+
+| ID | Öncelik | Kısa açıklama |
+|---|---|---|
+| D12 | 🟠 Orta | `RegisterDoh`/`SetDohWindows` `netsh` çıktısını yok sayıyor, sonuçtan bağımsız olarak "şifreli" diyor. Kayıt başarısızsa DNS düz UDP ile 1.1.1.1'e gidiyor. |
+| D13 | 🟠 Orta | `RecoverIfBroken` yedek varken ağın çalıştığına bakmadan DoH'u geri alıyor. Önyüklemede ağ hazır değilse servis kullanıcısı ISS DNS'ine düşüyor. |
+| D14 | ⚪ Düşük | Servisin oluşturduğu `Global\NewWRLDPI.Dns` mutex'i GUI tarafından açılamıyor, süreçler arası kilit sessizce devre dışı kalıyor. |
+| M15 | ⚪ Düşük | `PacketUtils.Split` FIN/PSH bayrağını her parçaya kopyalıyor. FIN'li veri paketi bölünürse sondaki veri kayboluyor. |
+| U12 | ⚪ Düşük | Kök sertifika kurulamazsa hata yutuluyor, hosts yine de yazılıyor ve Roblox tamamen bozuluyor. |
+| U13 | ⚪ Düşük | "Otomatik bul" sürerken Tanı ve "DNS'i geri al" düğmeleri açık; tarama sonucu bozulabiliyor. |
+| K8 | ⚪ Düşük | Elle çalıştırılan `release.yml` dal adında (`main`) etiket açıyor; sürüm `AppVersion` ile karşılaştırılmıyor. |
+
+### Ne değişti
+
+- **Kapanan:** yok. `main`'e kod birleşmedi.
+- **Çözümü `gelistirme`'de bekleyenler (yeni):** M12, U9, U11, D10, U5, M14. Bunlara geçen haftadan M3 ekleniyor.
+- **K7:** Günlük ajan iş akışı dosyasına dokunamadığı için atladı. Release notunu proje sahibi düzeltmeli (K8 ile aynı dosya).
+- **Öncelik değişikliği:** yok.
+
+| Hafta | Açık | Kapanan (toplam) | Yeni | `gelistirme`'de bekleyen |
+|---|---|---|---|---|
+| 2026-12-07 | 33 | 10 | 10 | 1 (M3) |
+| **2026-12-14** | **40** | **10** | **7** | **7** |
+
+### gelistirme dalı incelemesi
+
+CI: `4c60ea3`, `357b4d7` ve `fd30ff6` (U11 testi) kırmızıydı. `4c99b05`'ten bu yana dört gönderimin dördü de yeşil. C# 5 dışı sözdizimi bulunmadı. Günlükte v1.4.3 kaydı artık var.
+
+| Commit | Madde | Hüküm |
+|---|---|---|
+| `7a5f802` | M12 + HostRewriter takibi | **Birleştirilebilir.** SAN, DER olarak ayrıştırılıyor (`ParseSanDnsNames` sınır denetimli). Joker yalnızca tek etiketi kapsıyor. Doğrulama `outHost`'a göre yapılıyor. `HostRewriter` artık yalnızca başlık bloğunu değiştiriyor ve gövdeyi `Content-Length` ile geçiriyor. Geçen haftanın iki takip notu da giderildi. |
+| `eaf83b5` | U9 | **Birleştirilebilir.** Klasör korumalı DACL ile hazırlanıyor. Sahibi ya da ACL'i güvenilmeyen `root.pfx`/`dns-yedek.ini` siliniyor. Yedekteki adresler ve arayüz adı doğrulanıyor. |
+| `4c60ea3`…`4c99b05` | U11 | **Birleştirilebilir.** `roblox_relay=0` ile başlarken kök kaldırılıyor (yalnızca tek örnek kilidi alındıktan sonra; çalışan servisin kökünü silmiyor). Kök Name Constraints taşıyor. Not: kök her kapat/aç döngüsünde yeniden üretildiği için Firefox'a elle aktarılan `.crt` geçersiz kalıyor. Günlük ajan README'ye bunu söyleyen bir cümle eklemeli. |
+| `e6c42de` | D10 | **Birleştirilebilir.** Betik artık yalnızca `--set-dns`/`--reset-dns`'i çağırıyor. Çıkış kodu doğru, yönetici yükseltmesi var. |
+| `c66e33a` | U5 | **Birleştirilebilir.** `sc` çıkış kodları denetleniyor ve 20 sn Running denetimi var. `failureflag` bilinçli olarak ayarlanmamış (OnStart hatası döngüye girmiyor). |
+| `5bfe62f` | M14 | **Birleştirilebilir, küçük takip düzeltmesi gerekli.** `RelayPolicy.IsAllowedSni` adı küçük harfe çevirip karşılaştırıyor. Ama `CertAuthority.GetLeaf(sni)` önbelleği ham `sni` ile anahtarlıyor (`_leaves[host]`, büyük/küçük harfe duyarlı). Yerel bir süreç `WwW.roblox.com`, `wWw.roblox.com` gibi varyantlarla 64'lük `MaxLeaves` sınırını doldurabilir. Ondan sonra henüz önbellekte olmayan gerçek Roblox adları relay yeniden başlayana kadar "sertifika üretilemedi (sınır)" ile reddedilir. **Beklenen düzeltme:** `GetLeaf` başında `host = host.Trim().TrimEnd('.').ToLowerInvariant()` (ya da `Handle` normalleştirilmiş adı versin). Büyük harf varyantının aynı nesneyi döndürdüğünü sınayan bir test eklenmeli. |
+
+**Proje sahibi için: `gelistirme`'yi `main`'e birleştirmeden önce Windows'ta denenecekler**
+
+1. `test.ps1` → 217 testin tümü geçmeli (`CertificateRequest` testleri dahil; Linux'ta atlananlar Windows'ta koşar).
+2. `roblox_relay=1` ile Başlat: `www.roblox.com`'da giriş yapın ve Roblox Player'ı açın. `certlm.msc` → Güvenilen Kök'te **tek** bir "NewWRLDPI Local Root" olmalı. Ayrıntılarında "Ad Kısıtlamaları" uzantısı görünmeli. Chrome/Edge sertifika hatası vermemeli (ad kısıtlamalı kökü kabul etmeyen istemci varsa burada çıkar).
+3. Kutuyu kaldırıp yeniden Başlat: günlükte "Roblox erişimi kapalı: Yerel kök sertifika kaldırıldı" yazmalı, kök `certlm.msc`'den silinmiş olmalı.
+4. `guncelle.ps1` ile kurun. Servis çalışıyorsa "TAMAM" demeli. GUI motoru açıkken `--install-service` deneyin: "kuruldu ama çalışmıyor" ve çıkış kodu 1 vermeli.
+5. Yurt ağında `dns-doh.ps1`: "DNS DEĞİŞTİRİLMEDİ (kod 1)" demeli ve internet kesilmemeli.
+
+Birleştirmeden sonra yeni bir sürüm (v1.4.4/v1.5.0) **`main`'den** çıkarılmalı. Bu, v1.4.3 kullanıcılarındaki M12 açığını kapatmanın tek yolu.
+
+### Riskler
+
+- **Yayımlanmış v1.4.3 (M12):** Roblox erişimini açan her kullanıcının oturum çerezi, yoldaki herhangi bir geçerli sertifikayla okunabilir. Düzeltme hazır ama yayımlanmadı. Her geçen gün risk sürüyor.
+- **D12 + D13:** Windows 11 kullanıcısı "DNS şifreli" görürken düz ya da ISS DNS'inde kalabilir. Bu, aracın ana vaadini sessizce boşa çıkarır. D12'deki `netsh add` davranışı Windows'ta bir kez doğrulanmalı.
+- **`gelistirme` ile `main` arasındaki fark büyüyor:** 13 commit ve ~2.800 satır. Birleştirme ne kadar gecikirse saha testi o kadar zorlaşır, günlük ajanın yeni işleri de birleşmemiş kodun üzerine yığılır.
+- **M10:** Discord için proxy tipi güvenlik duvarında hâlâ hiçbir yol yok.
+
 ## 2026-12-07 haftası
 
 **İncelenen:** `main` `abe1ce9` (v1.4.2, PR #2 ile birleşmiş) · `gelistirme` `fe18179` (v1.4.3 + M3)
