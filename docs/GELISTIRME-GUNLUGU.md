@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| D13 | Çözüldü | 2026-12-16 | D13: ag kaniti olmadan DoH'u geri alma, serviste yeniden dene |
 | D12 (+ M14 takibi: `GetLeaf` anahtarı) | Çözüldü | 2026-12-15 | D12: netsh DoH kaydini dogrula, GetLeaf anahtarini normallestir |
 | M14 | Çözüldü | 2026-12-14 | M14: relay istemci zaman asimi, SNI izin listesi, yaprak siniri |
 | U5 | Çözüldü | 2026-12-13 | U5: sc cikisini denetle, servis cikis kodu, sc failure |
@@ -23,6 +24,59 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-16 — D13: açılışta ağ yokken DoH'u geri alma (günlük ajan)
+
+**Madde:** D13 (Önerilen sıra 2). Önceki CI (`1e79a50`, D12) **başarılı**; HAFTALIK-ANALIZ'de
+(2026-12-14) `gelistirme` için tek takip notu (`GetLeaf` anahtarı) dün giderilmişti.
+
+**Ne değişti**
+- `src/DnsHelper.cs`
+  - `DnsPolicy` (saf): `ShouldRevertToBackup(…, networkWorks)` (yeni 5. parametre),
+    `ShouldRecoverWithBackup(loopbackWithoutListener, networkWorks)`,
+    `ShouldRetryApply(requested, win11, windowsDohOk, networkWorks)`,
+    `EvidenceServers(backup, max)` (yedekteki statik IPv4 + DHCP sunucuları; 1.1.1.1 vb. ve 127.x hariç).
+  - `NetworkWorks(backup)`: DHCP'nin verdiği DNS ya da yedekteki eski sunuculardan biri düz sorguya
+    yanıt veriyorsa "ağ çalışıyor".
+  - `RecoverIfBroken`: yedekli geri alma artık yalnızca 127.x'te dinleyen yoksa ya da ağ kanıtı
+    varsa; yoksa `… ağın çalıştığı doğrulanamadı (ağ henüz hazır olmayabilir). Dokunulmadı.`
+  - `Apply`: DNS değiştirilmeyecekse (`decided == System`) ağ kanıtı aranır; kanıt yoksa önceki DoH
+    geri alınmaz ve `DnsApplyResult.RetrySuggested` doldurulur. Yeni aşırı yükleme
+    `Apply(cfg, log, gen)` + `DnsHelper.Generation` (Teardown kuşağı; eski imza aynı davranır).
+- `src/DnsRetry.cs` (yeni): `DnsApplyRetry` — servis modunda `RetrySuggested` ise kararı 60 sn'de
+  bir ve `NetworkChange.NetworkAddressChanged` sonrası 5 sn gecikmeyle yeniden verir, en çok 30 kez.
+  `Dispose` zamanlayıcıyı/olayı bırakır; gecikmiş deneme Teardown kuşağı yüzünden uygulanmaz.
+- `src/ServiceMode.cs`: `OnStart` ilk DNS kararını `DnsApplyRetry.Run` ile verir; `OnStop`
+  Teardown'dan önce yeniden deneyiciyi kapatır. GUI / arka plan modu değişmedi (yalnızca kanıt kuralı).
+- `tests/DnsPolicyTests.cs`: 3 yeni test + `ShouldRevertToBackup` için "ağ kanıtı yok" durumu.
+- `README.md`: "Kurtarma" maddesine kanıt kuralı, yeni "Servis ve geç gelen ağ" maddesi.
+
+**Yeni ayar:** yok (hata düzeltmesi).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi. 228 test:
+215 geçti, 7 atlandı (WinDivert.dll yok), 6 başarısız — öncekiyle aynı (`CertificateRequest` mono'da
+yok). Yeni 3 test geçti.
+
+**Windows'ta test (yönetici, Windows 11, servis kurulu, `dns_mode=auto`)**
+1. `test.ps1` → tümü geçmeli (228).
+2. Önyükleme benzetimi: servis çalışırken DoH uygulanmış olsun. Wi-Fi'ı kapatın / kabloyu çekin,
+   `Restart-Service NewWRLDPI`. Olay Görüntüleyicisi → Uygulama → kaynak NewWRLDPI:
+   `… ağın çalıştığı doğrulanamadı … Dokunulmadı.` ve `DNS: ağ henüz hazır değil gibi …` görünmeli;
+   `netsh interface ip show dns` hâlâ 1.1.1.1 göstermeli (eskiden DHCP'ye dönüyordu).
+3. Ağı geri bağlayın: ~5–60 sn içinde `DNS … ve kayıt doğrulandı` olayı gelmeli.
+4. Yurt ağı (DoH kesik, DHCP DNS çalışıyor): davranış eskisi gibi — DoH geri alınmalı, yeniden
+   deneme iletisi **çıkmamalı**.
+5. Ağ kapalıyken servisi durdurun: bekleyen deneme sonradan DNS'e dokunmamalı.
+
+**Bilinen riskler**
+- Kullanıcı kendi elle 1.1.1.1 yazmışsa ve arayüz DHCP DNS'i yoksa (D9 durumu) kanıt bulunamaz;
+  böyle bir ağda bozuk DoH artık kendiliğinden geri alınmaz ("DNS'i geri al" düğmesi çalışır).
+- Kanıt sondası ağ yokken DHCP/yedek sunucu başına en çok ~1,5 sn ekler (açılış biraz uzayabilir).
+- Yeniden deneme yalnızca servis modunda; GUI ve `--background` ilk kararla kalır.
+
+**Kalan iş:** sıradaki madde M13 (ipv6 + relay filtresi), ardından U12.
 
 ---
 

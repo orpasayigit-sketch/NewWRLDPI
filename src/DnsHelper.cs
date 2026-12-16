@@ -56,9 +56,53 @@ namespace NewWRLDPI
         // DNS degistirilmek istendi ama sonda dustu; mevcut ayar bizim (onceki
         // calistirmadan, baska agdan) ve yedek varsa: o DoH artik erisilemez, geri al.
         // Kullanici acikca 'degistirme' dediyse dokunulmaz.
-        public static bool ShouldRevertToBackup(DnsMode requested, DnsMode decided, bool currentIsOurs, bool backupExists)
+        // D13: sondanin dusmesi "ag henuz yok" da olabilir (onyuklemede servis); geri alma
+        // yalnizca agin calistigina dair kanit varsa (networkWorks) yapilir.
+        public static bool ShouldRevertToBackup(DnsMode requested, DnsMode decided, bool currentIsOurs, bool backupExists, bool networkWorks)
         {
-            return requested != DnsMode.System && decided == DnsMode.System && currentIsOurs && backupExists;
+            return requested != DnsMode.System && decided == DnsMode.System && currentIsOurs && backupExists && networkWorks;
+        }
+
+        // D13: acilis kurtarmasi (RecoverIfBroken) yedekten geri almali mi? 127.x'te
+        // dinleyen yoksa ayar her durumda olu (kanit gerekmez); 1.1.1.1 gibi bir
+        // cozumleyici cozmuyorsa yalnizca ag calisiyorsa (DHCP / eski statik DNS yanit
+        // veriyor) "bizim DNS bozuk" denir. Kanit yoksa ag henuz hazir olmayabilir.
+        public static bool ShouldRecoverWithBackup(bool loopbackWithoutListener, bool networkWorks)
+        {
+            return loopbackWithoutListener || networkWorks;
+        }
+
+        // D13: DoH istenmis, sonda dusmus ve agin calistigi da dogrulanamamissa (ag
+        // henuz yok) DNS karari daha sonra yeniden denenmeli (servis modu).
+        public static bool ShouldRetryApply(DnsMode requested, bool win11, bool windowsDohOk, bool networkWorks)
+        {
+            if (requested != DnsMode.DohWindows && requested != DnsMode.Auto) return false;
+            return win11 && !windowsDohOk && !networkWorks;
+        }
+
+        // D13: agin calistigini sinamak icin yedekteki (kullanicinin) sunucular: statik
+        // IPv4 listesi ve DHCP'nin verdigi sunucular. Bizim sunucularimiz (1.1.1.1 vb.,
+        // 127.x) kanit sayilmaz; gecersiz girdiler atlanir; en cok 'max' adres.
+        public static List<string> EvidenceServers(DnsBackupFile backup, int max)
+        {
+            var list = new List<string>();
+            if (backup == null || backup.Interfaces == null || max <= 0) return list;
+            foreach (var i in backup.Interfaces)
+            {
+                if (i == null) continue;
+                var cand = new List<string>(i.V4Servers());
+                cand.AddRange(i.DhcpV4Servers());
+                foreach (string raw in cand)
+                {
+                    string s = raw == null ? "" : raw.Trim();
+                    if (!DnsBackup.IsValidServer(s, false)) continue;
+                    if (s.StartsWith("127.") || DnsBackup.IsOurs(new[] { s })) continue;
+                    if (list.Contains(s)) continue;
+                    list.Add(s);
+                    if (list.Count >= max) return list;
+                }
+            }
+            return list;
         }
 
         // Yedek yok (eski surum yazmamisti) ama DNS bizim ve sistem cozmuyor; DHCP'nin
@@ -232,6 +276,7 @@ namespace NewWRLDPI
         public string Primary = "1.1.1.1";   // Teardown'daki korumasiz sonda icin
         public bool StubRunning;
         public string Message = "";
+        public bool RetrySuggested;          // D13: ag henuz yok gibi; servis daha sonra yeniden dener
     }
 
     internal static class DnsHelper
@@ -346,7 +391,20 @@ namespace NewWRLDPI
         // Uygulama: kapi + yedek + degisiklik
         // ----------------------------------------------------------------
 
+        // Teardown her cagrida artirir. Servisin yeniden deneyicisi (D13) baslangicta
+        // okudugu degeri Apply'a verir; servis durduktan sonra gelen deneme uygulanmaz.
+        public static int Generation
+        {
+            get { return Thread.VolatileRead(ref _generation); }
+        }
+
         public static DnsApplyResult Apply(AppConfig cfg, Action<string> log)
+        {
+            return Apply(cfg, log, Generation);
+        }
+
+        // gen: cagiranin gordugu Teardown kusagi; arada Teardown olduysa uygulanmaz.
+        public static DnsApplyResult Apply(AppConfig cfg, Action<string> log, int gen)
         {
             if (log == null) log = delegate { };
             var res = new DnsApplyResult { Requested = cfg.DnsMode, Primary = cfg.DnsPrimary };
@@ -358,7 +416,12 @@ namespace NewWRLDPI
                 return res;
             }
 
-            int gen = _generation;   // sonda surerken Teardown gelirse uygulanmaz
+            if (gen != Generation)
+            {
+                res.Message = "DNS değiştirilmedi: motor durduruldu.";
+                log(res.Message);
+                return res;
+            }
             bool win11 = IsWindows11();
             bool winDohOk = false;
             if (win11 && (cfg.DnsMode == DnsMode.DohWindows || cfg.DnsMode == DnsMode.Auto))
@@ -379,6 +442,17 @@ namespace NewWRLDPI
 
             string why;
             DnsMode decided = DnsPolicy.Decide(cfg.DnsMode, win11, winDohOk, stubDohOk, out why);
+
+            // D13: DNS degistirilmeyecekse agin gercekten calisip calismadigina bak
+            // (DHCP DNS'i ya da yedekteki eski statik sunucu duz sorguya yanit veriyor mu).
+            // Kanit yoksa ag henuz hazir olmayabilir: eski ayar geri alinmaz, servis yeniden dener.
+            bool netOk = true;
+            if (decided == DnsMode.System)
+            {
+                DnsBackupFile evBackup = null;
+                try { evBackup = LoadBackup(); } catch { }
+                netOk = NetworkWorks(evBackup);
+            }
 
             Mutex m = AcquireCrossProcess();
             try
@@ -416,11 +490,18 @@ namespace NewWRLDPI
                             // o cozumleyiciye erisilemedigini gosterdi -> birakmak DNS'i oldurur.
                             bool ours = DnsBackup.IsOurs(DnsBackup.CurrentV4Servers());
                             bool haveBackup = LoadBackup() != null;
-                            if (DnsPolicy.ShouldRevertToBackup(cfg.DnsMode, decided, ours, haveBackup))
+                            if (DnsPolicy.ShouldRevertToBackup(cfg.DnsMode, decided, ours, haveBackup, netOk))
                             {
                                 try { res.Message += " Önceki çalıştırmadan kalan DoH ayarı bu ağda erişilemez; eski ayara dönüldü: " + ResetDnsLocked(); }
                                 catch (Exception ex) { res.Message += " (eski DNS ayarına dönülemedi: " + ex.Message + ")"; }
                             }
+                            else if (!netOk)
+                            {
+                                res.Message += ours && haveBackup
+                                    ? " Ağın çalıştığı doğrulanamadı (ağ henüz hazır olmayabilir); önceki DNS ayarına dokunulmadı."
+                                    : " Ağın çalıştığı doğrulanamadı (ağ henüz hazır olmayabilir).";
+                            }
+                            res.RetrySuggested = DnsPolicy.ShouldRetryApply(cfg.DnsMode, win11, winDohOk, netOk);
                             break;
                     }
                     Current = res;
@@ -500,6 +581,13 @@ namespace NewWRLDPI
                     var backup = LoadBackup();
                     if (backup != null)
                     {
+                        // D13: onyuklemede ag henuz yokken cozulmemesi "DNS bozuk" demek degil.
+                        bool netOk = !loopback && NetworkWorks(backup);
+                        if (!DnsPolicy.ShouldRecoverWithBackup(loopback, netOk))
+                        {
+                            log("DNS bizim sunucularda ve ad çözülmüyor, ama ağın çalıştığı doğrulanamadı (ağ henüz hazır olmayabilir). Dokunulmadı.");
+                            return false;
+                        }
                         log("Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı. " + ResetDnsLocked());
                         return true;
                     }
@@ -537,6 +625,26 @@ namespace NewWRLDPI
                     }
                     catch { }
                 }
+            }
+            return false;
+        }
+
+        // D13: ag calisiyor mu? DHCP'nin verdigi DNS ya da yedekteki (kullanicinin) eski
+        // sunuculardan biri duz sorguya yanit veriyorsa evet. Bizim cozumleyicilerimiz
+        // (1.1.1.1 vb.) kanit sayilmaz: sorulan zaten onlarin calisip calismadigi.
+        private static bool NetworkWorks(DnsBackupFile backup)
+        {
+            try { if (DhcpServerResolves()) return true; } catch { }
+            foreach (string s in DnsPolicy.EvidenceServers(backup, 4))
+            {
+                IPAddress ip;
+                if (!IPAddress.TryParse(s, out ip)) continue;
+                try
+                {
+                    var pr = DnsProbe.PlainResolve(ip, "example.com", DnsMessage.TypeA, 1500);
+                    if (pr.Reachable && pr.Ips.Count > 0) return true;
+                }
+                catch { }
             }
             return false;
         }

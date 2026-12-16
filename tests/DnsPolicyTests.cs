@@ -21,6 +21,9 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("DnsPolicy.OnTeardown: Windows DoH motor kapaliyken erisilemiyorsa geri al", Teardown);
             TestRunner.Add("DnsPolicy.ShouldRevertToBackup: sonda duserse ve DNS bizimse eski ayara don", Revert);
             TestRunner.Add("DnsPolicy.ShouldHealWithoutBackup: yedek yok, DNS bizim, sistem cozmuyor, DHCP DNS cozuyor", Heal);
+            TestRunner.Add("DnsPolicy.ShouldRecoverWithBackup: ag kaniti yoksa yalnizca olu 127.x geri alinir (D13)", RecoverWithBackup);
+            TestRunner.Add("DnsPolicy.ShouldRetryApply: DoH sondasi dustu ve ag dogrulanamadi -> yeniden dene (D13)", RetryApply);
+            TestRunner.Add("DnsPolicy.EvidenceServers: yedekteki kullanici/DHCP sunuculari, bizimkiler haric (D13)", Evidence);
             TestRunner.Add("DnsHelper.SetDns: sablonu olmayan sunucu -> degistirmez, changed=false (D10)", SetDns_UnknownServer);
         }
 
@@ -57,12 +60,47 @@ namespace NewWRLDPI.Tests
 
         private static void Revert()
         {
-            Assert.True(DnsPolicy.ShouldRevertToBackup(DnsMode.Auto, DnsMode.System, true, true), "auto istendi, sonda dustu, DNS bizim, yedek var");
-            Assert.True(DnsPolicy.ShouldRevertToBackup(DnsMode.DohWindows, DnsMode.System, true, true), "doh_windows istendi");
-            Assert.False(DnsPolicy.ShouldRevertToBackup(DnsMode.System, DnsMode.System, true, true), "kullanici 'degistirme' dedi -> dokunma");
-            Assert.False(DnsPolicy.ShouldRevertToBackup(DnsMode.Auto, DnsMode.DohWindows, true, true), "DoH uygulanacak -> geri alma yok");
-            Assert.False(DnsPolicy.ShouldRevertToBackup(DnsMode.Auto, DnsMode.System, false, true), "DNS kullanicinin -> dokunma");
-            Assert.False(DnsPolicy.ShouldRevertToBackup(DnsMode.Auto, DnsMode.System, true, false), "yedek yok -> buradan degil (Heal)");
+            Assert.True(DnsPolicy.ShouldRevertToBackup(DnsMode.Auto, DnsMode.System, true, true, true), "auto istendi, sonda dustu, DNS bizim, yedek var");
+            Assert.True(DnsPolicy.ShouldRevertToBackup(DnsMode.DohWindows, DnsMode.System, true, true, true), "doh_windows istendi");
+            Assert.False(DnsPolicy.ShouldRevertToBackup(DnsMode.System, DnsMode.System, true, true, true), "kullanici 'degistirme' dedi -> dokunma");
+            Assert.False(DnsPolicy.ShouldRevertToBackup(DnsMode.Auto, DnsMode.DohWindows, true, true, true), "DoH uygulanacak -> geri alma yok");
+            Assert.False(DnsPolicy.ShouldRevertToBackup(DnsMode.Auto, DnsMode.System, false, true, true), "DNS kullanicinin -> dokunma");
+            Assert.False(DnsPolicy.ShouldRevertToBackup(DnsMode.Auto, DnsMode.System, true, false, true), "yedek yok -> buradan degil (Heal)");
+            Assert.False(DnsPolicy.ShouldRevertToBackup(DnsMode.Auto, DnsMode.System, true, true, false), "D13: agin calistigi dogrulanamadi -> dokunma");
+        }
+
+        private static void RecoverWithBackup()
+        {
+            Assert.True(DnsPolicy.ShouldRecoverWithBackup(true, false), "127.x'te dinleyen yok -> ag kaniti gerekmez");
+            Assert.True(DnsPolicy.ShouldRecoverWithBackup(false, true), "1.1.1.1 cozmuyor, DHCP DNS cozuyor -> geri al");
+            Assert.False(DnsPolicy.ShouldRecoverWithBackup(false, false), "ag kaniti yok (onyukleme) -> dokunma");
+        }
+
+        private static void RetryApply()
+        {
+            Assert.True(DnsPolicy.ShouldRetryApply(DnsMode.Auto, true, false, false), "auto, Win11, sonda dustu, ag yok");
+            Assert.True(DnsPolicy.ShouldRetryApply(DnsMode.DohWindows, true, false, false), "doh_windows");
+            Assert.False(DnsPolicy.ShouldRetryApply(DnsMode.Auto, true, false, true), "ag calisiyor, DoH kesik (yurt agi) -> yeniden deneme yok");
+            Assert.False(DnsPolicy.ShouldRetryApply(DnsMode.Auto, true, true, false), "DoH sondasi gecti");
+            Assert.False(DnsPolicy.ShouldRetryApply(DnsMode.System, true, false, false), "kullanici 'degistirme' dedi");
+            Assert.False(DnsPolicy.ShouldRetryApply(DnsMode.LocalStub, true, false, false), "yerel DNS bu surumde yok");
+            Assert.False(DnsPolicy.ShouldRetryApply(DnsMode.Auto, false, false, false), "Windows 10: Windows DoH yok");
+        }
+
+        private static void Evidence()
+        {
+            var b = new DnsBackupFile();
+            var a = new DnsIfaceBackup { Name = "Wi-Fi", V4 = "192.168.1.1,1.1.1.1", DhcpV4 = "10.0.0.1, 192.168.1.1" };
+            var c = new DnsIfaceBackup { Name = "Ethernet", V4 = "dhcp", DhcpV4 = "127.0.0.1,8.8.8.8,bozuk,10.0.0.2" };
+            b.Interfaces.Add(a);
+            b.Interfaces.Add(c);
+            var l = DnsPolicy.EvidenceServers(b, 4);
+            Assert.Equal(3, l.Count, "adet: " + string.Join(",", l.ToArray()));
+            Assert.Equal("192.168.1.1", l[0], "statik once");
+            Assert.Equal("10.0.0.1", l[1], "DHCP sunucusu, tekrar yok");
+            Assert.Equal("10.0.0.2", l[2], "127.x, 8.8.8.8 ve gecersiz girdi atlandi");
+            Assert.Equal(1, DnsPolicy.EvidenceServers(b, 1).Count, "sinir");
+            Assert.Equal(0, DnsPolicy.EvidenceServers(null, 4).Count, "yedek yok");
         }
 
         private static void Heal()

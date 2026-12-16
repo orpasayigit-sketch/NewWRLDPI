@@ -13,6 +13,7 @@ namespace NewWRLDPI
         private DpiEngine _engine;
         private RobloxRelayHost _relay;
         private InstanceLock _lock;
+        private DnsApplyRetry _dnsRetry;
 
         public DpiService()
         {
@@ -56,10 +57,13 @@ namespace NewWRLDPI
 
                 // DNS karari motor basladiktan sonra, SCM'nin 30 s sinirina
                 // takilmamak icin ayri is parcaciginda (sondalar surebilir).
+                // D13: onyuklemede ag henuz yoksa karar daha sonra yeniden verilir.
                 RequestAdditionalTime(20000);
+                var retry = new DnsApplyRetry(cfg, m => TryEventLog(m, EventLogEntryType.Information), DnsHelper.Generation);
+                _dnsRetry = retry;
                 System.Threading.ThreadPool.QueueUserWorkItem(state =>
                 {
-                    try { DnsHelper.Apply(cfg, m => TryEventLog(m, EventLogEntryType.Information)); }
+                    try { retry.Run(); }
                     catch (Exception dex) { TryEventLog("DNS ayarlanamadi: " + dex.Message, EventLogEntryType.Warning); }
                 });
             }
@@ -81,6 +85,9 @@ namespace NewWRLDPI
             _relay = null;
             try { if (_engine != null) _engine.Stop(); } catch { }
             _engine = null;
+            // D13: bekleyen DNS yeniden denemesi durdurulur (Teardown kusagi da gecikmis denemeyi engeller).
+            try { if (_dnsRetry != null) _dnsRetry.Dispose(); } catch { }
+            _dnsRetry = null;
             // Yerel DNS stub modundaysa DNS yedekten geri yuklenir (dinleyen kalmaz).
             try { DnsHelper.Teardown(m => TryEventLog(m, EventLogEntryType.Information)); } catch { }
             ReleaseLock();

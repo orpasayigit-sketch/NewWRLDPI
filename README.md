@@ -116,7 +116,13 @@ v1.3.0'dan itibaren program **DNS'i değiştirmeden önce sınar; sınama geçme
 - **Kurtarma:** Program açılırken (arayüz, arka plan, servis) önceki çalıştırmadan bozuk DNS
   kaldığını görürse (bizim yazdığımız sunucular var ama ad çözülmüyor) yedeği kendiliğinden geri
   yükler: `Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı`. Yedek yoksa (v1.2 ve
-  öncesi yazmazdı) ağın DHCP ile verdiği DNS yanıt veriyorsa DHCP'ye döner.
+  öncesi yazmazdı) ağın DHCP ile verdiği DNS yanıt veriyorsa DHCP'ye döner. Geri alma yalnızca
+  ağın çalıştığı doğrulanınca yapılır (DHCP'nin verdiği ya da yedekteki eski DNS sunucusu yanıt
+  veriyor); doğrulanamazsa (ör. bilgisayar yeni açıldı, ağ henüz bağlanmadı) DoH ayarına
+  dokunulmaz: `… ağın çalıştığı doğrulanamadı (ağ henüz hazır olmayabilir)`.
+- **Servis ve geç gelen ağ:** Servis açılışta ağ henüz yokken DNS kararını veremezse kararı
+  60 sn'de bir ve ağ bağlandığında yeniden dener (en çok 30 kez; Olay Görüntüleyicisi'nde
+  `DNS: ağ henüz hazır değil gibi …`). Böylece önyüklemeden sonra da DoH uygulanır.
 - **Durdururken:** Windows DoH motor açıkken sınanmıştı (parçalama DoH'un kendi bağlantısını da
   geçiriyor olabilir). **Durdur** / pencere kapatma / servis durdurma sırasında motor kapalıyken
   bir kez daha sınanır: geçiyorsa DoH kalıcı kalır, geçmiyorsa DNS yedekten geri alınır.
