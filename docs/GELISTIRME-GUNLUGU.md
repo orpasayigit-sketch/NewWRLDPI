@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M13 | Çözüldü | 2026-12-17 | M13: ipv6 ve relay birlikteyken IPv6'yi filtreden dusurme |
 | D13 | Çözüldü | 2026-12-16 | D13: ag kaniti olmadan DoH'u geri alma, serviste yeniden dene |
 | D12 (+ M14 takibi: `GetLeaf` anahtarı) | Çözüldü | 2026-12-15 | D12: netsh DoH kaydini dogrula, GetLeaf anahtarini normallestir |
 | M14 | Çözüldü | 2026-12-14 | M14: relay istemci zaman asimi, SNI izin listesi, yaprak siniri |
@@ -26,6 +27,46 @@ En yeni kayıt en üsttedir.
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
 
 ---
+
+## 2026-12-17 — M13: `ipv6=1` + `roblox_relay=1` filtresi (günlük ajan)
+
+**Madde:** M13 (Önerilen sıra 3). Önceki CI (`092a8c4`, D13) **başarılı**; HAFTALIK-ANALIZ'de
+`gelistirme` için açık takip notu yok.
+
+**Ne değişti**
+- `src/EngineOptions.cs` `BuildFilter`: relay dışlaması (`ip.DstAddr` karşılaştırmaları) artık yalnızca
+  IPv4 dalına uygulanıyor. `ipv6=1` iken eklenen kısım:
+  `and ((ipv6 and ipv6.DstAddr != ::1) or (ip and <eski IPv4 dışlaması>))`.
+  `ipv6=0` iken filtre metni bayt bayt eskisiyle aynı (mevcut davranış değişmedi).
+- `tests/EngineOptionsTests.cs`:
+  - `Filter_IPv6Relay`: relay açıkken `ipv6=0` ve `ipv6=1` için beklenen tam filtre metni.
+  - `Filter_CompilesWithWinDivert`: `BuildFilter`/`BuildAutoTtlFilter` (4 bileşim) ve `BuildQuicFilter`
+    metnini gerçek `WinDivertHelperCompileFilter` ile derler (P/Invoke yalnızca testte; sürücü
+    yüklenmez). Windows CI `--no-skip` ile çalıştığı için `::1` sözdizimi orada doğrulanır.
+- `README.md`: `ipv6` satırına relay ile birlikte çalıştığı notu.
+
+**Yeni ayar:** yok (hata düzeltmesi; yalnızca iki deneysel bayrak birlikte açıkken etkili).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi. 230 test:
+216 geçti, 8 atlandı (WinDivert.dll yok; yeni derleme testi dahil), 6 başarısız — öncekiyle aynı
+(`CertificateRequest` mono'da yok). Filtre sözdiziminin WinDivert'çe kabulü yerelde **doğrulanamadı**;
+Windows CI'daki yeni test bunu sınar.
+
+**Windows'ta test (yönetici)**
+1. `test.ps1` → tümü geçmeli (230). Özellikle "tum bayrak bilesimleri WinDivert ile derlenir".
+2. `config.ini`: `ipv6=1`, `roblox_relay=1`. Başlat → günlükteki `Filtre:` satırı
+   `((ipv6 and ipv6.DstAddr != ::1) or (ip and …))` içermeli ve motor hata 87 vermeden açılmalı.
+3. IPv6'lı hatta `https://ipv6.google.com` / engelli bir sitenin IPv6 adresi açılmalı; Roblox
+   (relay) eskisi gibi çalışmalı.
+4. `ipv6=0` ile `Filtre:` satırı önceki sürümle aynı olmalı.
+
+**Bilinen riskler**
+- WinDivert `::1` değerini reddederse yalnızca `ipv6=1 + roblox_relay=1` bileşiminde motor açılmaz
+  (ikisi de varsayılan kapalı); CI testi bunu yakalamalı.
+- Roblox'un IPv6 aralığı dışlanmıyor: relay yalnızca IPv4 ile çıktığından gerekmiyor; Roblox
+  istemcisi IPv6 ile doğrudan bağlanırsa o trafik (relay'siz) motorca bölünür — `ipv6=0` ile aynı.
+
+**Kalan iş:** sıradaki madde U12 (kök kurulamazsa hosts yazma), ardından U10.
 
 ## 2026-12-16 — D13: açılışta ağ yokken DoH'u geri alma (günlük ajan)
 

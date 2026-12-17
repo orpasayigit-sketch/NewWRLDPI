@@ -120,9 +120,19 @@ namespace NewWRLDPI
                 // 127/8: relay sunucu tarafi (loopback). 128.116/16: relay'in Roblox cikisi (SniTools
                 // araligiyla ayni). 104.16.248.249: relay'in DoH cozumleme ucu (TlsRelay.ResolveDoh) ->
                 // bolunmesin ki cozumleme hizli/dogru olsun; yoksa her ad icin 4 sn DoH-hatasi + UDP yedegi.
-                filter += " and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255)"
-                       +  " and (ip.DstAddr < 128.116.0.0 or ip.DstAddr > 128.116.255.255)"
-                       +  " and ip.DstAddr != 104.16.248.249";
+                //
+                // M13: WinDivert'te paketin tasimadigi katmanin alanina yapilan karsilastirma
+                // (IPv6 pakette ip.DstAddr) operatorden bagimsiz YANLIS doner; dislama kosulsuz
+                // eklenirse ipv6=1 iken tum IPv6 paketleri filtreden duser. Bu yuzden IPv4
+                // dislamasi yalnizca IPv4 dalina uygulanir; IPv6'da yalnizca loopback (::1)
+                // dislanir (relay yalnizca IPv4 loopback'te dinler ve IPv4 ile cikar).
+                string v4Exclude = "(ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255)"
+                                 + " and (ip.DstAddr < 128.116.0.0 or ip.DstAddr > 128.116.255.255)"
+                                 + " and ip.DstAddr != 104.16.248.249";
+                if (HandleIPv6)
+                    filter += " and ((ipv6 and ipv6.DstAddr != ::1) or (ip and " + v4Exclude + "))";
+                else
+                    filter += " and " + v4Exclude;
             }
             return filter;
         }

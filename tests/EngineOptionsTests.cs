@@ -1,6 +1,7 @@
 // NewWRLDPI - EngineOptions testleri (filtre metni ve ISP profilleri)
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace NewWRLDPI.Tests
 {
@@ -12,6 +13,8 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("BuildFilter: bos port listesi tum TCP", Filter_NoPorts);
             TestRunner.Add("BuildFilter: ipv6 acikken IPv4 + IPv6", Filter_IPv6);
             TestRunner.Add("BuildFilter: relay acikken loopback + Roblox araligi haric", Filter_RelayExclude);
+            TestRunner.Add("BuildFilter: ipv6 + relay birlikteyken IPv6 dislanmaz (M13)", Filter_IPv6Relay);
+            TestRunner.Add("BuildFilter: tum bayrak bilesimleri WinDivert ile derlenir (WinDivert.dll gerekir)", Filter_CompilesWithWinDivert);
             TestRunner.Add("BuildQuicFilter: giden UDP 443", Filter_Quic);
             TestRunner.Add("ForProfile: bilinen profiller", Profile_Known);
             TestRunner.Add("ForProfile: bilinmeyen / null profil Genel ayarlari", Profile_Unknown);
@@ -69,6 +72,56 @@ namespace NewWRLDPI.Tests
             Assert.Equal("outbound and (ip or ipv6) and tcp and tcp.PayloadLength > 0 and (tcp.DstPort == 80 or tcp.DstPort == 443)",
                 o.BuildFilter(), "ipv6 filtresi");
             Assert.True(o.Describe().EndsWith("  ipv6"), "Describe ipv6 notu");
+        }
+
+        private static void Filter_IPv6Relay()
+        {
+            var o = new EngineOptions();
+            o.ExcludeRelayTraffic = true;
+            string v4Only = o.BuildFilter();
+            // ipv6=0: eski metin degismemeli (IPv4 dislamasi dogrudan eklenir).
+            Assert.Equal("outbound and ip and tcp and tcp.PayloadLength > 0 and (tcp.DstPort == 80 or tcp.DstPort == 443)"
+                + " and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255)"
+                + " and (ip.DstAddr < 128.116.0.0 or ip.DstAddr > 128.116.255.255)"
+                + " and ip.DstAddr != 104.16.248.249", v4Only, "yalnizca IPv4 relay filtresi");
+
+            o.HandleIPv6 = true;
+            // ipv6=1: IPv4 dislamasi yalnizca IPv4 dalinda; IPv6 dalinda yalnizca ::1 dislanir.
+            Assert.Equal("outbound and (ip or ipv6) and tcp and tcp.PayloadLength > 0 and (tcp.DstPort == 80 or tcp.DstPort == 443)"
+                + " and ((ipv6 and ipv6.DstAddr != ::1) or (ip and (ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255)"
+                + " and (ip.DstAddr < 128.116.0.0 or ip.DstAddr > 128.116.255.255)"
+                + " and ip.DstAddr != 104.16.248.249))", o.BuildFilter(), "ipv6 + relay filtresi");
+        }
+
+        // WINDIVERT_LAYER_NETWORK icin filtre metnini gercek WinDivert derleyicisiyle sinar
+        // (kullanici modu yardimcisi; surucu yuklenmez, yonetici hakki gerekmez).
+        [DllImport("WinDivert.dll", CharSet = CharSet.Ansi, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool WinDivertHelperCompileFilter(
+            [MarshalAs(UnmanagedType.LPStr)] string filter, WinDivertLayer layer,
+            IntPtr obj, uint objLen, out IntPtr errorStr, out uint errorPos);
+
+        private static void AssertCompiles(string filter, string what)
+        {
+            IntPtr err;
+            uint pos;
+            bool ok = WinDivertHelperCompileFilter(filter, WinDivertLayer.Network, IntPtr.Zero, 0, out err, out pos);
+            string msg = err != IntPtr.Zero ? Marshal.PtrToStringAnsi(err) : "?";
+            Assert.True(ok, what + ": WinDivert filtreyi reddetti (" + msg + ", konum " + pos + "): " + filter);
+        }
+
+        private static void Filter_CompilesWithWinDivert()
+        {
+            for (int bits = 0; bits < 4; bits++)
+            {
+                var o = new EngineOptions();
+                o.HandleIPv6 = (bits & 1) != 0;
+                o.ExcludeRelayTraffic = (bits & 2) != 0;
+                string what = "ipv6=" + (o.HandleIPv6 ? 1 : 0) + " relay=" + (o.ExcludeRelayTraffic ? 1 : 0);
+                AssertCompiles(o.BuildFilter(), what);
+                AssertCompiles(o.BuildAutoTtlFilter(), what + " (oto TTL)");
+            }
+            AssertCompiles(new EngineOptions().BuildQuicFilter(), "QUIC");
         }
 
         private static void Filter_Quic()
