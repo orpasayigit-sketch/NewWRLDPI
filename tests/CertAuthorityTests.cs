@@ -19,6 +19,7 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("CertAuthority.MakeRoot: kritik ad kisitlamasi tasir", RootHasNameConstraints);
             TestRunner.Add("CertAuthority: kisitlamali kök roblox disi yapragi dogrulamaz", ChainRejectsForeignName);
             TestRunner.Add("CertAuthority.LeafKey: harf/nokta/bosluk varyantlari ayni anahtar", LeafKeyNormalizes);
+            TestRunner.Add("CertAuthority.ContainsThumbprint: kok parmak iziyle bulunur (U12)", ContainsThumbprint);
         }
 
         private static void MakeRoot()
@@ -273,6 +274,27 @@ namespace NewWRLDPI.Tests
             Assert.Equal("unknown.invalid", CertAuthority.LeafKey(null), "null");
             Assert.Equal("unknown.invalid", CertAuthority.LeafKey(""), "bos");
             Assert.Equal("unknown.invalid", CertAuthority.LeafKey(" . "), "yalniz nokta");
+        }
+
+        private static void ContainsThumbprint()
+        {
+            // Saf: depo yok, sertifika uretimi yok (CertificateRequest gerektirmez).
+            const string tp = "0A1B2C3D4E5F60718293A4B5C6D7E8F901234567";
+            const string other = "FFEEDDCCBBAA99887766554433221100FFEEDDCC";
+            var list = new System.Collections.Generic.List<string>();
+            list.Add(other);
+            Assert.False(CertAuthority.ContainsThumbprint(list, tp), "yalnizca ayni adli baska kök: kurulu sayilmaz");
+            list.Add(tp);
+            Assert.True(CertAuthority.ContainsThumbprint(list, tp), "kendi kökü listede");
+            var lower = new System.Collections.Generic.List<string>();
+            lower.Add(null);
+            lower.Add(" 0a 1b2c3d4e5f60718293a4b5c6d7e8f901234567 ");
+            Assert.True(CertAuthority.ContainsThumbprint(lower, tp), "harf/bosluk farki yok sayilir");
+            Assert.False(CertAuthority.ContainsThumbprint(list, tp.Substring(0, 39)), "on ek eslesmez");
+            Assert.False(CertAuthority.ContainsThumbprint(list, null), "null parmak izi");
+            Assert.False(CertAuthority.ContainsThumbprint(list, "  "), "bos parmak izi");
+            Assert.False(CertAuthority.ContainsThumbprint(null, tp), "liste yok");
+            Assert.False(CertAuthority.ContainsThumbprint(new string[0], tp), "bos depo");
         }
     }
 }

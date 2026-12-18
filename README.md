@@ -166,7 +166,11 @@ Roblox'a özel bir yol eklendi — **"Roblox erişimi (deneysel)"** onay kutusu 
   eski kökler güvenilen köklerden kaldırılır. Kök **ad kısıtlamalıdır** (X.509 Name Constraints):
   yalnızca `roblox.com` ve alt adları için sertifika imzalayabilir, IP adresleri için hiç
   imzalayamaz; anahtar sızsa bile başka siteler için kullanılamaz. Bu kısıtlamadan önce (v1.4.3 ve
-  öncesi) üretilmiş kök ilk açılışta bir kez yenilenir.
+  öncesi) üretilmiş kök ilk açılışta bir kez yenilenir. Kurulumdan sonra kökün güvenilen köklerde
+  gerçekten bulunduğu (parmak iziyle) denetlenir; antivirüs ya da grup ilkesi sertifika deposunu
+  kilitlediği için kurulamadıysa `hosts` **yazılmaz**, Roblox olduğu gibi kalır ve günlüğe
+  "yerel kök sertifika hazırlanamadı: kök sertifika Windows güvenilen kök deposuna kurulamadı" yazar
+  (servis modunda Olay Görüntüleyicisi → Uygulama, kaynak NewWRLDPI).
 - Roblox alan adları `hosts` dosyasında `127.0.0.1`'e yönlendirilir. Aracı, bağlantıyı yerelde
   karşılar, gerçek Roblox sunucusuna **sahte bir SNI** ile çıkar (güvenlik duvarı geçer), sunucunun
   **gerçek** sertifikasını doğrular (zincir güvenilir olmalı ve sertifikadaki adlar gerçek Roblox

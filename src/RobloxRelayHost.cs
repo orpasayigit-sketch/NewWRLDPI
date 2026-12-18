@@ -4,7 +4,8 @@
 // Mantik test edilmis parcalarda (CertAuthority, TlsRelay, HostsFile); bu sinif ince
 // tutkaldir (yonetici + 443 portu + ag gerektirir, birim testi edilmez).
 //
-// Sira onemli: once relay'i baglat (443), YALNIZCA basarili olursa hosts'u uygula.
+// Sira onemli: once kök sertifikanin guvenilen koklere kuruldugunu dogrula (U12), sonra
+// relay'i baglat (443), YALNIZCA ikisi de basarili olursa hosts'u uygula.
 // Boylece 443 baglanamazsa (yonetici yok / port dolu) hosts yazilmaz ve Roblox adlari
 // olu bir 127.0.0.1'e dusmez.
 using System;
@@ -38,7 +39,10 @@ namespace NewWRLDPI
             }
             catch (Exception ex)
             {
-                _log("Roblox: yerel kök sertifika hazırlanamadı: " + ex.Message + " (yönetici gerekli).");
+                // U12: kök guvenilen koklere kurulamadiysa hosts YAZILMAZ (Roblox oldugu gibi kalir).
+                _log("Roblox: yerel kök sertifika hazırlanamadı: " + ex.Message +
+                     ". Roblox yönlendirmesi uygulanmadı (Roblox erişimi kapalı).");
+                _ca = null;
                 return;
             }
 

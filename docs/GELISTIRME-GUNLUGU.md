@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| U12 | Çözüldü | 2026-12-18 | U12: kok kurulamazsa hosts yazma |
 | M13 | Çözüldü | 2026-12-17 | M13: ipv6 ve relay birlikteyken IPv6'yi filtreden dusurme |
 | D13 | Çözüldü | 2026-12-16 | D13: ag kaniti olmadan DoH'u geri alma, serviste yeniden dene |
 | D12 (+ M14 takibi: `GetLeaf` anahtarı) | Çözüldü | 2026-12-15 | D12: netsh DoH kaydini dogrula, GetLeaf anahtarini normallestir |
@@ -25,6 +26,55 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-18 — U12: kök kurulamazsa hosts yazma (günlük ajan)
+
+**Madde:** U12 (Önerilen sıra 4). Önceki CI (`2a8ecbf`, M13) **başarılı**; HAFTALIK-ANALIZ'de
+`gelistirme` için açık takip notu yok.
+
+**Ne değişti**
+- `src/CertAuthority.cs`
+  - `EnsureRoot`: `InstallRoot` hatası artık yutulmuyor; kurulumdan sonra
+    `IsRootInstalled(_root.Thumbprint)` ile kök depoda parmak iziyle aranıyor. Yoksa `_root` sıfırlanır
+    (sonraki Başlat yeniden dener; `root.pfx` diskte kalır) ve `InvalidOperationException`
+    ("kök sertifika Windows güvenilen kök deposuna kurulamadı (…); yönetici hakkı gerekir, antivirüs
+    ya da grup ilkesi depoyu kilitliyor olabilir") atılır.
+  - Yeni saf `ContainsThumbprint(thumbprints, thumbprint)` (harf/boşluk farkı yok sayılır) ve
+    `IsRootInstalled(string thumbprint)` (depo okunamazsa `false`). Eski ada göre `IsRootInstalled()`
+    değişmedi (`RecoverIfBroken` kullanıyor).
+- `src/RobloxRelayHost.cs` `Start`: kök hazırlanamazsa relay başlatılmaz, **hosts yazılmaz**, günlüğe
+  "… Roblox yönlendirmesi uygulanmadı (Roblox erişimi kapalı)." yazılır.
+- `tests/CertAuthorityTests.cs`: `ContainsThumbprint` testi (sertifika üretmez, mono'da da koşar).
+- `README.md`: "Roblox erişimi" bölümüne doğrulama ve başarısızlık iletisi.
+
+**Yeni ayar:** yok (hata düzeltmesi).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi. 231 test:
+217 geçti, 8 atlandı (WinDivert.dll yok), 6 başarısız — öncekiyle aynı (`CertificateRequest` mono'da
+yok). Yeni test geçti.
+
+**Windows'ta test (yönetici)**
+1. `test.ps1` → tümü geçmeli (231).
+2. Normal yol: `roblox_relay=1` ile Başlat → "Roblox erişimi açık" görünmeli, `certlm.msc` → Güvenilen
+   Kök'te "NewWRLDPI Local Root" olmalı (davranış değişmemeli).
+3. Başarısızlık benzetimi: Durdur, `certlm.msc`'de kökü silin. Yönetici PowerShell:
+   `$p='HKLM:\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates'; $a=Get-Acl $p;`
+   `$a.AddAccessRule((New-Object Security.AccessControl.RegistryAccessRule('Administrators','CreateSubKey','Deny'))); Set-Acl $p $a`
+   ile kök deposuna yazmayı engelleyin (ya da ilkeyle "kullanıcı kökleri" kapatılmış bir makinede
+   deneyin). Başlat → günlükte "kök sertifika Windows güvenilen kök deposuna kurulamadı" ve
+   "Roblox yönlendirmesi uygulanmadı" görünmeli; `hosts` dosyasında `NewWRLDPI-Roblox` bloğu
+   **olmamalı**; diğer siteler çalışmalı. Sonra Deny kuralını `Set-Acl` ile geri kaldırın.
+4. Servis modu: aynı durumda Olay Görüntüleyicisi → Uygulama → NewWRLDPI aynı iletiyi göstermeli.
+
+**Bilinen riskler**
+- Arka plan modunda (`--background`) günlük yok (`new RobloxRelayHost(null)`); hosts artık yazılmadığı
+  için zarar yok ama kullanıcı nedenini göremez.
+- Depo okunamıyor ama kök aslında kuruluysa (beklenmez; LocalMachine Root yöneticiye okunur) Roblox
+  erişimi açılmaz — güvenli taraf.
+
+**Kalan iş:** sıradaki madde U10 (Tanı relay'i sinkhole sanmasın), ardından D9/D11.
 
 ---
 

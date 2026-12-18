@@ -210,15 +210,26 @@ namespace NewWRLDPI
                     }
                     catch { }
                 }
-                // Yonetici degilsek (ya da depo erisilemezse) kurulum basarisiz olabilir;
-                // relay yine de calisir (uretimde servis/yonetici kurar).
+                // U12: kurulum basarisiz olabilir (yonetici degil, antivirus/grup ilkesi kok
+                // deposunu kilitliyor). Kurulumdan sonra kök parmak iziyle depoda aranir; yoksa
+                // istisna atilir ki RobloxRelayHost hosts'u yazmasin (aksi halde tarayici ve Roblox
+                // guvenilmeyen yaprak sertifika gorur, Roblox ozellik acilmadan oncekinden kotu olur).
+                string installError = null;
                 try
                 {
                     int stale = InstallRoot(_root);
                     if (stale > 0)
                         Warn("Güvenlik: güvenilen köklerde aynı adlı başka " + stale + " eski/yabancı NewWRLDPI kökü vardı; kaldırıldı.");
                 }
-                catch { }
+                catch (Exception ex) { installError = ex.Message; }
+                if (!IsRootInstalled(_root.Thumbprint))
+                {
+                    // Bir sonraki cagri (ör. yeniden Baslat) kurulumu yeniden denesin; pfx diskte kalir.
+                    _root = null;
+                    throw new InvalidOperationException("kök sertifika Windows güvenilen kök deposuna kurulamadı" +
+                        (installError != null ? " (" + installError + ")" : "") +
+                        "; yönetici hakkı gerekir, antivirüs ya da grup ilkesi depoyu kilitliyor olabilir");
+                }
                 // Genel sertifikayi okunabilir .crt olarak yaz (Firefox/Zen elle aktarim).
                 // Onceden birakilmis (yazilabilir) bir dosyanin uzerine yazmak izinlerini korur;
                 // kullanici sonradan degistirilmis bir .crt'yi tarayicisina aktarmasin diye once silinir.
@@ -370,6 +381,43 @@ namespace NewWRLDPI
             try { if (File.Exists(RootCerPath)) File.Delete(RootCerPath); } catch { }
             try { if (Directory.Exists(CaDir)) Directory.Delete(CaDir, true); } catch { }
             return "Yerel kök sertifika kaldırıldı (" + removed + " kayıt).";
+        }
+
+        // U12: parmak izi listede var mi (saf; buyuk/kucuk harf ve bosluk farki yok sayilir).
+        public static bool ContainsThumbprint(IEnumerable<string> thumbprints, string thumbprint)
+        {
+            string want = NormalizeThumbprint(thumbprint);
+            if (want.Length == 0 || thumbprints == null) return false;
+            foreach (var t in thumbprints)
+                if (string.Equals(NormalizeThumbprint(t), want, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        private static string NormalizeThumbprint(string t)
+        {
+            if (t == null) return "";
+            var sb = new System.Text.StringBuilder(t.Length);
+            foreach (char ch in t)
+                if (!char.IsWhiteSpace(ch)) sb.Append(char.ToUpperInvariant(ch));
+            return sb.ToString();
+        }
+
+        // U12: bu parmak izli kök LocalMachine guvenilen koklerde mi? Depo okunamazsa false.
+        public static bool IsRootInstalled(string thumbprint)
+        {
+            var thumbs = new List<string>();
+            try
+            {
+                var store = new X509Store(StoreName.Root, StoreLocation.LocalMachine);
+                store.Open(OpenFlags.ReadOnly);
+                try
+                {
+                    foreach (var c in store.Certificates) thumbs.Add(c.Thumbprint);
+                }
+                finally { store.Close(); }
+            }
+            catch { return false; }
+            return ContainsThumbprint(thumbs, thumbprint);
         }
 
         public static bool IsRootInstalled()
