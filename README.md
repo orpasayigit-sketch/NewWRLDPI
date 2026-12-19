@@ -139,6 +139,11 @@ imzası, UDP çıkışı (STUN), kısa yol izi ve motor/sürücü durumu; sonund
 `ozet.engel_turu` ve `ozet.oneri`. Rapor **LAN/yurt/genel IP adresleri içerir**, kullanıcı adı ya
 da bilgisayar adı içermez; paylaşmadan önce göz atın.
 
+Roblox erişimi (`roblox_relay=1`) açıkken hosts dosyası Roblox adlarını `127.0.0.1`'e yönlendirir.
+Tanı bunu tanır: `www.roblox.com` satırında `hosts → yerel relay (engel değil)` yazar, DNS
+sinkhole hükmü vermez, TCP 443'ü DoH'tan alınan gerçek adresle ölçer ve özete `ozet.relay`
+satırını ekler.
+
 Sonuca göre:
 
 | `ozet.engel_turu` | Ne yapmalı |

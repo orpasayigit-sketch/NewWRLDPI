@@ -18,7 +18,8 @@ namespace NewWRLDPI
         SameIpForAll,    // engelli hedefler ayni IP'ye, kontrol baska IP'ye
         TibHijack,       // 195.175.x (TIB/BTK engel sunucusu)
         DiffersFromDoh,  // DoH'tan farkli genel IP (CDN farki olabilir; hukum degil)
-        NoAnswer         // hic adres yok
+        NoAnswer,        // hic adres yok
+        HostsRelay       // U10: bizim hosts blogumuz adi yerel relay'e (127.0.0.1) yonlendiriyor; engel degil
     }
 
     internal static class SinkholeDetector
@@ -74,6 +75,7 @@ namespace NewWRLDPI
                 case Sinkhole.TibHijack: return "→ SINKHOLE(TİB 195.175.x)";
                 case Sinkhole.DiffersFromDoh: return "→ DoH'tan farklı (CDN olabilir)";
                 case Sinkhole.NoAnswer: return "→ yanıt yok";
+                case Sinkhole.HostsRelay: return "→ hosts → yerel relay (NewWRLDPI, engel değil)";
                 default: return "";
             }
         }

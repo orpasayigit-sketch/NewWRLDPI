@@ -1,6 +1,7 @@
 // NewWRLDPI - NetDiag testleri (tani raporu: ozet hukumleri ve bicim) — ag yok, uydurma veri
 using System;
 using System.Collections.Generic;
+using System.Net;
 
 namespace NewWRLDPI.Tests
 {
@@ -22,6 +23,9 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("NetDiag.Summarize: oneri var olmayan local_stub modunu onermez", SumNoLocalStubAdvice);
             TestRunner.Add("DiagData.Clone: kopya sonradan yazilan satirlardan etkilenmez", CloneIndependent);
             TestRunner.Add("NetDiag.Guarded: firlatan govde olayi yine isaretler, surec dusmez", Guarded);
+            TestRunner.Add("NetDiag.IsRelayRedirect: hosts blogu + listedeki ad + loopback (U10)", RelayRedirect);
+            TestRunner.Add("NetDiag.PickTcpIp: relay hedefinde 127.0.0.1 secilmez (U10)", PickTcpIp);
+            TestRunner.Add("NetDiag.Summarize/Render: hosts relay sinkhole sayilmaz (U10)", SumHostsRelay);
         }
 
         private static void SumUntestedTarget()
@@ -81,6 +85,67 @@ namespace NewWRLDPI.Tests
             Assert.Equal(2, c.DohWorking.Count, "DohWorking kopya");
             Assert.Equal("1.3.0", c.Version, "skaler alanlar");
             Assert.Equal("kapalı", c.EngineState, "motor");
+        }
+
+        private static List<IPAddress> Ips(params string[] a)
+        {
+            var l = new List<IPAddress>();
+            foreach (string x in a) l.Add(IPAddress.Parse(x));
+            return l;
+        }
+
+        private static void RelayRedirect()
+        {
+            string[] list = HostsFile.DefaultHosts;
+            Assert.True(NetDiag.IsRelayRedirect("www.roblox.com", Ips("127.0.0.1"), true, list), "uygulanmis + listede + loopback");
+            Assert.True(NetDiag.IsRelayRedirect("WWW.Roblox.com.", Ips("127.0.0.1"), true, list), "harf/sondaki nokta farki");
+            Assert.False(NetDiag.IsRelayRedirect("www.roblox.com", Ips("127.0.0.1"), false, list), "blok yoksa gercek sinkhole olabilir");
+            Assert.False(NetDiag.IsRelayRedirect("discord.com", Ips("127.0.0.1"), true, list), "listede olmayan ad");
+            Assert.False(NetDiag.IsRelayRedirect("www.roblox.com", Ips("10.20.0.99"), true, list), "ozel IP loopback degil -> sinkhole hukmu kalir");
+            Assert.False(NetDiag.IsRelayRedirect("www.roblox.com", Ips("127.0.0.1", "128.116.5.3"), true, list), "karisik adresler");
+            Assert.False(NetDiag.IsRelayRedirect("www.roblox.com", new List<IPAddress>(), true, list), "bos liste");
+            Assert.False(NetDiag.IsRelayRedirect("www.roblox.com", null, true, list), "null liste");
+            Assert.False(NetDiag.IsRelayRedirect(null, Ips("127.0.0.1"), true, list), "null ad");
+            Assert.False(NetDiag.IsRelayRedirect("www.roblox.com", Ips("127.0.0.1"), true, null), "null ad listesi");
+        }
+
+        private static void PickTcpIp()
+        {
+            var r = NetDiag.PickTcpIp(Ips("128.116.5.3"), Ips("127.0.0.1"), true);
+            Assert.Equal("128.116.5.3", r == null ? "null" : r.ToString(), "relay: DoH adresi");
+            Assert.True(NetDiag.PickTcpIp(null, Ips("127.0.0.1"), true) == null, "relay + DoH yok -> olculmez");
+            Assert.True(NetDiag.PickTcpIp(Ips("127.0.0.1"), Ips("127.0.0.1"), true) == null, "relay + DoH da ozel -> olculmez");
+            r = NetDiag.PickTcpIp(null, Ips("10.20.0.99"), false);
+            Assert.Equal("10.20.0.99", r == null ? "null" : r.ToString(), "relay degil: eski davranis (sistemin ilk adresi)");
+            r = NetDiag.PickTcpIp(Ips("10.0.0.1"), Ips("10.20.0.99", "162.159.128.233"), false);
+            Assert.Equal("162.159.128.233", r == null ? "null" : r.ToString(), "relay degil: sistemin genel adresi");
+            Assert.True(NetDiag.PickTcpIp(null, null, false) == null, "hic adres yok");
+        }
+
+        private static void SumHostsRelay()
+        {
+            var d = Base();
+            d.Targets.Add(T("discord.com", "162.159.128.233", "162.159.128.233", Sinkhole.None, ConnResult.Ok, null));
+            d.Targets.Add(T("www.roblox.com", "127.0.0.1", "128.116.5.3", Sinkhole.HostsRelay, ConnResult.Ok, null));
+            string s = string.Join("\n", NetDiag.Summarize(d).ToArray());
+            Assert.True(s.IndexOf("SINKHOLE") < 0, "relay sinkhole sayilmaz: " + s);
+            Assert.True(s.IndexOf("DNS sinkhole") < 0, "engel turu DNS sinkhole degil: " + s);
+            Assert.True(s.IndexOf("ozet.roblox.dns: hosts → yerel relay") >= 0, "relay satiri: " + s);
+            Assert.True(s.IndexOf("ozet.engel_turu: engel görünmüyor") >= 0, "engel yok: " + s);
+            Assert.True(s.IndexOf("ozet.relay: www.roblox.com") >= 0, "relay ozet notu: " + s);
+            Assert.True(s.IndexOf("DNS'i şifreleyin") < 0, "DNS onerisi verilmez: " + s);
+            string r = NetDiag.Render(d);
+            Assert.True(r.IndexOf("hedef[www.roblox.com].ip_sistem: 127.0.0.1 → hosts → yerel relay") >= 0, "render etiketi: " + r);
+            Assert.True(r.IndexOf("SINKHOLE") < 0, "render'da SINKHOLE yok");
+
+            // Relay + DoH adresi yok: tcp443 olculmedi, SNI engeli denmez.
+            var d2 = Base();
+            var t = T("www.roblox.com", "127.0.0.1", "-", Sinkhole.HostsRelay, ConnResult.Timeout, null);
+            t.Tcp443Tested = false;
+            d2.Targets.Add(t);
+            string s2 = string.Join("\n", NetDiag.Summarize(d2).ToArray());
+            Assert.True(s2.IndexOf("ozet.roblox.tcp443: ölçülemedi") >= 0, "olculemedi: " + s2);
+            Assert.True(s2.IndexOf("SNI engeli") < 0 && s2.IndexOf("sinkhole") < 0, "hukum yok: " + s2);
         }
 
         private static void Guarded()

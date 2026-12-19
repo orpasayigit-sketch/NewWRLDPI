@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| U10 | Çözüldü | 2026-12-19 | U10: Tani relay yonlendirmesini sinkhole saymasin |
 | U12 | Çözüldü | 2026-12-18 | U12: kok kurulamazsa hosts yazma |
 | M13 | Çözüldü | 2026-12-17 | M13: ipv6 ve relay birlikteyken IPv6'yi filtreden dusurme |
 | D13 | Çözüldü | 2026-12-16 | D13: ag kaniti olmadan DoH'u geri alma, serviste yeniden dene |
@@ -26,6 +27,54 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-19 — U10: Tanı relay'i sinkhole sanmasın (günlük ajan)
+
+**Madde:** U10 (Önerilen sıra 5). Önceki CI (`777de9e`, U12) **başarılı**; HAFTALIK-ANALIZ'de
+`gelistirme` için açık takip notu yok.
+
+**Ne değişti**
+- `src/SinkholeDetector.cs`: `Sinkhole` sayımına sona `HostsRelay` eklendi (eski değerlerin sayısı
+  değişmedi); `Label` → "→ hosts → yerel relay (NewWRLDPI, engel değil)".
+- `src/NetDiag.cs`
+  - Yeni saf `IsRelayRedirect(host, sysIps, hostsApplied, relayHosts)`: hosts bloğumuz uygulanmış,
+    ad `HostsFile.DefaultHosts` içinde (harf / sondaki nokta farkı yok sayılır) ve sistemin verdiği
+    **tüm** adresler loopback ise `true`. 10.x gibi özel IP'ler sinkhole hükmünü korur.
+  - Yeni saf `PickTcpIp(doh, sys, relay)`: eski seçim mantığı aynen; relay hedefinde sistem adresine
+    (127.0.0.1 = relay'in kendisi) hiç düşmez, DoH adresi yoksa `null` döner.
+  - `TargetSection`: `HostsFile.IsAppliedDefault()` bir kez okunur; relay hedefi `HostsRelay` olarak
+    işaretlenir, TCP 443 DoH adresiyle sınanır; DoH adresi yoksa sınanmaz ("ölçülmedi: …").
+  - `Summarize`: `HostsRelay` sinkhole sayılmaz; `ozet.roblox.dns: hosts → yerel relay (…)` ve
+    yeni `ozet.relay:` satırı; DNS önerisi verilmez.
+- `tests/NetDiagTests.cs`: 3 yeni test (`IsRelayRedirect`, `PickTcpIp`, `Summarize/Render`).
+- `README.md`: Tanı bölümüne relay notu.
+
+**Yeni ayar:** yok (hata düzeltmesi).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi. 234 test:
+220 geçti, 8 atlandı (WinDivert.dll yok), 6 başarısız — öncekiyle aynı (`CertificateRequest` mono'da
+yok). Yeni 3 test geçti.
+
+**Windows'ta test (yönetici)**
+1. `test.ps1` → tümü geçmeli (234).
+2. `roblox_relay=1` ile Başlat ("Roblox erişimi açık" görünmeli), sonra **Tanı (rapor)**.
+   `tani-raporu.txt` içinde: `hedef[www.roblox.com].ip_sistem: 127.0.0.1 → hosts → yerel relay`,
+   `tcp443[<gerçek Roblox IP'si> SNI=www.roblox.com]` (127.0.0.1 **değil**), `ÖZET`'te
+   `ozet.roblox.dns: hosts → yerel relay`, `ozet.relay: www.roblox.com …` ve `ozet.engel_turu`
+   içinde "DNS sinkhole" **olmamalı**.
+3. Servis modunda (servis kurulu, relay açık) GUI'den Tanı → aynı sonuç.
+4. `roblox_relay=0` ile Durdur (hosts bloğu kalkar) → Tanı'da `www.roblox.com` satırı eskisi gibi
+   gerçek IP'yi göstermeli, `ozet.relay` satırı olmamalı.
+
+**Bilinen riskler / kalan iş**
+- Relay açıkken DoH hiç çalışmıyorsa Roblox'un TCP 443'ü ölçülmez; raporda satır
+  `tcp443[127.0.0.1 …]: ZAMAN AŞIMI  ölçülmedi: …` biçiminde görünür (özette doğru: "ölçülemedi").
+- Kullanıcı hosts'a kendi elle 127.0.0.1 Roblox satırı yazmışsa ve bizim blok da varsa, o da relay
+  sayılır (ikisi de aynı yere gidiyor; pratikte fark yok).
+- Sıradaki: Önerilen sıra 6 — **D9** / **D11** (DNS geri almanın kullanıcı ayarını ve Windows DoH
+  kayıtlarını koruması).
 
 ---
 

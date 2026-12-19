@@ -135,6 +135,7 @@ namespace NewWRLDPI
                 case Sinkhole.SameIpForAll: return "SINKHOLE(tüm hedefler aynı IP " + t.SystemIps + ")";
                 case Sinkhole.DiffersFromDoh: return "OK? (DoH'tan farklı, CDN olabilir)";
                 case Sinkhole.NoAnswer: return "YANIT YOK";
+                case Sinkhole.HostsRelay: return "hosts → yerel relay (" + t.SystemIps + ", engel değil)";
                 default: return "OK";
             }
         }
@@ -156,6 +157,32 @@ namespace NewWRLDPI
             return d.ExternalUdp53Blocked ? "ENGELLİ" : "AÇIK";
         }
 
+        // U10: Roblox relay acikken hosts blogumuz Roblox adlarini 127.0.0.1'e esler; sistem
+        // cozumlemesinde gorulen bu adres bizim yonlendirmemizdir, DNS sinkhole degil. Yalnizca
+        // blok uygulanmissa, ad blok listesindeyse ve TUM sistem adresleri loopback ise dogru.
+        public static bool IsRelayRedirect(string host, List<IPAddress> sysIps, bool hostsApplied, string[] relayHosts)
+        {
+            if (!hostsApplied || string.IsNullOrEmpty(host) || sysIps == null || sysIps.Count == 0 || relayHosts == null) return false;
+            bool listed = false;
+            foreach (string h in relayHosts)
+                if (string.Equals(h, host.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)) { listed = true; break; }
+            if (!listed) return false;
+            foreach (var a in sysIps) if (a == null || !IPAddress.IsLoopback(a)) return false;
+            return true;
+        }
+
+        // TCP 443 sondasinin adresi: once DoH'un ozel olmayan adresi, sonra sistemin. Hedef
+        // yerel relay'e yonlendirilmisse sistem adresi (127.0.0.1) relay'in kendisidir; agi
+        // olcmez, bu yuzden yalnizca DoH adresi kullanilir (yoksa null: olculmez).
+        public static IPAddress PickTcpIp(List<IPAddress> doh, List<IPAddress> sys, bool relay)
+        {
+            if (doh != null) foreach (var a in doh) if (a != null && !SinkholeDetector.IsSpecialRange(a)) return a;
+            if (relay) return null;
+            if (sys != null) foreach (var a in sys) if (a != null && !SinkholeDetector.IsSpecialRange(a)) return a;
+            if (sys != null && sys.Count > 0) return sys[0];
+            return null;
+        }
+
         // Is parcacigi govdesi: ne olursa olsun olayi isaretler; beklenmeyen hata
         // ThreadPool'da yakalanmamis kalip sureci dusurmesin.
         public static void Guarded(Action body, ManualResetEvent ev, Action<string> onError)
@@ -174,6 +201,7 @@ namespace NewWRLDPI
             o.Add("ozet.udp_cikis: " + UdpVerdict(d.UdpOk, d.UdpTotal));
 
             bool anySink = false, anyRst = false, anyConnFail = false, anyTls = false;
+            var relayed = new List<string>();
             int measured = 0;
             bool allOk = d.Targets.Count > 0;
             string fp = null;
@@ -182,6 +210,7 @@ namespace NewWRLDPI
                 string k = Key(t.Host);
                 o.Add("ozet." + k + ".dns: " + SinkShort(t));
                 if (IsSink(t.Sinkhole)) { anySink = true; allOk = false; }
+                if (t.Sinkhole == Sinkhole.HostsRelay) relayed.Add(t.Host);
                 if (fp == null && !string.IsNullOrEmpty(t.Fingerprint)) fp = t.Fingerprint;
                 // Zaman asiminda sonda hic calismamis olabilir; varsayilan Timeout'u
                 // RST diye yorumlamak yanlis "SNI engeli" hukmu verir.
@@ -227,6 +256,9 @@ namespace NewWRLDPI
             else kind = string.Join(" + ", kinds.ToArray());
             if (fp != null) kind += " [imza: " + fp + "]";
             o.Add("ozet.engel_turu: " + kind);
+            if (relayed.Count > 0)
+                o.Add("ozet.relay: " + string.Join(", ", relayed.ToArray()) +
+                    " hosts ile yerel relay'e yönlendiriliyor (roblox_relay); DNS hükmü verilmedi, tcp443 yalnızca DoH adresiyle ölçülür.");
 
             string advice;
             if (d.Targets.Count == 0 || nothingMeasured)
@@ -728,6 +760,9 @@ namespace NewWRLDPI
                 foreach (string host in names)
                     if (!sysIps.ContainsKey(host)) { sysIps[host] = new List<IPAddress>(); sysRcode[host] = -1; }
 
+            // U10: relay'in hosts blogu uygulanmis mi (okunamazsa false: eski davranis).
+            bool hostsApplied = HostsFile.IsAppliedDefault();
+
             var targets = new List<DiagTarget>();
             var evs = new List<ManualResetEvent>();
             foreach (string host in TargetHosts)
@@ -741,12 +776,17 @@ namespace NewWRLDPI
                 foreach (string o in TargetHosts) if (o != host) { other = sysIps[o]; break; }
                 t.SystemIps = JoinIps(sysIps[host]);
                 t.DohIps = doh == null ? "-" : JoinIps(doh);
-                t.Sinkhole = SinkholeDetector.Classify(sysRcode[host], sysIps[host], doh, ctl, other);
+                bool relay = IsRelayRedirect(host, sysIps[host], hostsApplied, HostsFile.DefaultHosts);
+                t.Sinkhole = relay ? Sinkhole.HostsRelay
+                    : SinkholeDetector.Classify(sysRcode[host], sysIps[host], doh, ctl, other);
 
-                IPAddress ip = null;
-                if (doh != null) foreach (var a in doh) if (!SinkholeDetector.IsSpecialRange(a)) { ip = a; break; }
-                if (ip == null) foreach (var a in sysIps[host]) if (!SinkholeDetector.IsSpecialRange(a)) { ip = a; break; }
-                if (ip == null && sysIps[host].Count > 0) ip = sysIps[host][0];
+                IPAddress ip = PickTcpIp(doh, sysIps[host], relay);
+                if (ip == null && relay)
+                {
+                    // Olculmedi (Tcp443Tested=false): ozet "ölçülemedi" der, engel hukmu vermez.
+                    t.Tcp443Detail = "ölçülmedi: hosts yerel relay'e yönlendiriyor, DoH adresi yok";
+                    continue;
+                }
                 if (ip == null) { t.Tcp443 = ConnResult.DnsFail; t.Tcp443Detail = "IP yok"; continue; }
                 t.Tcp443Ip = ip.ToString();
                 var ev = new ManualResetEvent(false); evs.Add(ev);
