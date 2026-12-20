@@ -24,6 +24,10 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("DnsBackup.IsSafeIfaceName: tirnak / denetim karakteri reddedilir", SafeIfaceName);
             TestRunner.Add("DnsBackup.RestorePlan: gecersiz sunucu girdisi -> o aile DHCP", RestorePlanInvalidServer);
             TestRunner.Add("DnsBackup.RestorePlan: tirnakli arayuz adi atlanir", RestorePlanUnsafeName);
+            TestRunner.Add("DnsBackup.Merge (D9): yedeksiz ilk anlik goruntude elle 8.8.8.8 korunur", MergeKeepsUserPublicDns);
+            TestRunner.Add("DnsBackup.Merge (D9): program degistirdiyse eski kullanici girdisi korunur", MergeKeepsUserAcrossRuns);
+            TestRunner.Add("DnsBackup (D9): kullanici isareti gidis-donus, eski bicim isaretsiz", UserFlagRoundTrip);
+            TestRunner.Add("DnsBackup.RestorePlan (D9): kullanicinin genel DNS'i geri yazilir, 127.x asla", RestorePlanUserDns);
         }
 
         private static void NormalizeOurs()
@@ -64,10 +68,13 @@ namespace NewWRLDPI.Tests
             Assert.Equal(2, m.Interfaces.Count, "kapali arayuz kaybolmaz");
             var mNull = DnsBackup.Merge(null, fresh);
             Assert.Equal(1, mNull.Interfaces.Count, "eski yedek yoksa yeni kullanilir");
-            // Yeni anlik goruntude bizim sunucular varsa ve eski yedek yoksa: dhcp.
+            // Yeni anlik goruntude yerel stub kalintisi varsa ve eski yedek yoksa: dhcp.
             var fresh2 = new DnsBackupFile();
-            fresh2.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "1.1.1.1", V6 = "dhcp" });
-            Assert.Equal("dhcp", DnsBackup.Merge(null, fresh2).Interfaces[0].V4, "bizim -> dhcp");
+            fresh2.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "127.0.0.1", V6 = "::1" });
+            var m2 = DnsBackup.Merge(null, fresh2).Interfaces[0];
+            Assert.Equal("dhcp", m2.V4, "127.0.0.1 -> dhcp");
+            Assert.Equal("dhcp", m2.V6, "::1 -> dhcp");
+            Assert.False(m2.V4User, "kalinti kullanicinin sayilmaz");
         }
 
         private static List<KeyValuePair<string, string>> Up(params string[] nameGuid)
@@ -101,6 +108,85 @@ namespace NewWRLDPI.Tests
             Assert.Equal(1, plan.Count, "bir adim");
             Assert.Null(plan[0].V4, "bizim v4 -> dhcp");
             Assert.Null(plan[0].V6, "bizim v6 -> dhcp");
+        }
+
+        private static void MergeKeepsUserPublicDns()
+        {
+            var fresh = new DnsBackupFile { AppliedMode = "doh_windows" };
+            fresh.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "8.8.8.8,8.8.4.4", V6 = "2606:4700:4700::1111" });
+            fresh.Interfaces.Add(new DnsIfaceBackup { Name = "Ethernet", Guid = "{B}", V4 = "10.0.0.2", V6 = "dhcp" });
+            var m = DnsBackup.Merge(null, fresh);
+            Assert.Equal(2, m.Interfaces.Count, "iki arayuz");
+            var wifi = m.Interfaces[0];
+            Assert.Equal("8.8.8.8,8.8.4.4", wifi.V4, "elle 8.8.8.8 korunur");
+            Assert.True(wifi.V4User, "v4 kullanicinin");
+            Assert.Equal("2606:4700:4700::1111", wifi.V6, "elle v6 korunur");
+            Assert.True(wifi.V6User, "v6 kullanicinin");
+            Assert.False(m.Interfaces[1].V4User, "bizim olmayan liste isaretlenmez");
+            Assert.Equal("10.0.0.2", m.Interfaces[1].V4, "ozel DNS ayni");
+            // Eski yedek var ama bu arayuz onda yok (program ona dokunmadi): yine kullanicinin.
+            var existing = new DnsBackupFile();
+            existing.Interfaces.Add(new DnsIfaceBackup { Name = "Ethernet", Guid = "{B}", V4 = "10.0.0.2", V6 = "dhcp" });
+            var m2 = DnsBackup.Merge(existing, fresh);
+            DnsIfaceBackup w2 = null;
+            foreach (var i in m2.Interfaces) if (i.Guid == "{A}") w2 = i;
+            Assert.NotNull(w2, "wifi var");
+            Assert.Equal("8.8.8.8,8.8.4.4", w2.V4, "yedekte olmayan arayuzde de korunur");
+            Assert.True(w2.V4User, "isaretli");
+        }
+
+        private static void MergeKeepsUserAcrossRuns()
+        {
+            // 1. calistirma: kullanicinin 9.9.9.9'u yedeklenir; program 1.1.1.1 yazar.
+            var first = new DnsBackupFile();
+            first.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "9.9.9.9", V6 = "dhcp" });
+            var backup = DnsBackupFile.Parse(DnsBackup.Merge(null, first).Serialize());
+            // 2. calistirma: arayuz su an bizim 1.1.1.1'de -> eski (kullanici) girdisi korunur.
+            var now = new DnsBackupFile();
+            now.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "1.1.1.1", V6 = "dhcp" });
+            var m = DnsBackup.Merge(backup, now);
+            Assert.Equal(1, m.Interfaces.Count, "bir arayuz");
+            Assert.Equal("9.9.9.9", m.Interfaces[0].V4, "kullanicinin 9.9.9.9'u kalir");
+            Assert.True(m.Interfaces[0].V4User, "isaret tasinir");
+            var plan = DnsBackup.RestorePlan(m, Up("Wi-Fi", "{A}"));
+            Assert.NotNull(plan[0].V4, "statik geri yazilir");
+            Assert.Equal("9.9.9.9", plan[0].V4[0], "9.9.9.9");
+            Assert.Null(plan[0].V6, "v6 dhcp");
+        }
+
+        private static void UserFlagRoundTrip()
+        {
+            var f = new DnsBackupFile();
+            f.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "1.1.1.1", V6 = "dhcp", V4User = true });
+            f.Interfaces.Add(new DnsIfaceBackup { Name = "Eth", Guid = "{B}", V4 = "dhcp", V6 = "dhcp" });
+            string text = f.Serialize();
+            Assert.True(text.Contains("v4_user=1"), "isaret yazilir");
+            Assert.False(text.Contains("v6_user"), "isaretsiz alan yazilmaz");
+            var g = DnsBackupFile.Parse(text);
+            Assert.True(g.Interfaces[0].V4User, "v4 isareti okunur");
+            Assert.False(g.Interfaces[0].V6User, "v6 isaretsiz");
+            Assert.False(g.Interfaces[1].V4User, "ikinci arayuz isaretsiz");
+            // D9 oncesi yedek (isaret alani yok): bizim sunucular eskisi gibi DHCP'ye doner.
+            var old = DnsBackupFile.Parse("# NewWRLDPI DNS yedegi\n[iface]\nname=Wi-Fi\nguid={A}\nv4=1.1.1.1\nv6=dhcp\n");
+            Assert.NotNull(old, "eski bicim okunur");
+            Assert.False(old.Interfaces[0].V4User, "eski bicim isaretsiz");
+            Assert.Null(DnsBackup.RestorePlan(old, Up("Wi-Fi", "{A}"))[0].V4, "eski bicim: bizim -> dhcp");
+        }
+
+        private static void RestorePlanUserDns()
+        {
+            var b = new DnsBackupFile();
+            b.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "8.8.8.8,1.1.1.1", V6 = "2606:4700:4700::1111", V4User = true, V6User = true });
+            // Isaret elle eklenmis olsa bile yerel stub adresi geri yazilmaz.
+            b.Interfaces.Add(new DnsIfaceBackup { Name = "Eth", Guid = "{B}", V4 = "127.0.0.1", V6 = "::1", V4User = true, V6User = true });
+            var plan = DnsBackup.RestorePlan(b, Up("Wi-Fi", "{A}", "Eth", "{B}"));
+            Assert.Equal(2, plan.Count, "iki adim");
+            Assert.NotNull(plan[0].V4, "kullanicinin v4'u statik");
+            Assert.Equal(2, plan[0].V4.Length, "iki sunucu");
+            Assert.Equal("8.8.8.8", plan[0].V4[0], "sira korunur");
+            Assert.NotNull(plan[0].V6, "kullanicinin v6'si statik");
+            Assert.Null(plan[1].V4, "127.0.0.1 asla");
+            Assert.Null(plan[1].V6, "::1 asla");
         }
 
         private static void RestorePlanNoBackup()

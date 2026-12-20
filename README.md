@@ -107,8 +107,10 @@ v1.3.0'dan itibaren program **DNS'i değiştirmeden önce sınar; sınama geçme
   `DNS şifreli (Windows DoH) olarak ayarlandı ve kayıt doğrulandı: … (n/m arayüz)` biçimindedir.
 - **Yedek:** DNS değiştirilecekse mevcut ayar (arayüz başına, DHCP/statik)
   `%ProgramData%\NewWRLDPI\dns-yedek.ini` dosyasına yazılır (arayüz, servis ve komut satırı aynı
-  yedeği görür). Programın kendi yazdığı sunucular (1.1.1.1 vb.) asla "orijinal ayar" diye
-  kaydedilmez. Yedek yazılamazsa DNS değiştirilmez. **"DNS'i geri al"** / `--reset-dns` bu
+  yedeği görür). Program bir arayüzü değiştirdikten sonra yedekteki eski ayar korunur; programın
+  yerel çözümleyici adresi (127.0.0.1 / ::1) asla "orijinal ayar" diye kaydedilmez. Kendiniz
+  elle yazdığınız genel DNS (ör. 8.8.8.8, 1.1.1.1, 9.9.9.9) ise ilk yedekte olduğu gibi saklanır
+  (`v4_user=1` / `v6_user=1`) ve geri almada yeniden yazılır. Yedek yazılamazsa DNS değiştirilmez. **"DNS'i geri al"** / `--reset-dns` bu
   yedeği geri yükler. `%ProgramData%\NewWRLDPI` klasörü yalnızca yöneticilerin yazabileceği
   şekilde korunur; yönetici olmayan bir hesabın bıraktığı ya da değiştirebildiği yedek dosyası
   yok sayılıp silinir (günlükte `Güvenlik: DNS yedeği … yok sayıldı` satırı) ve yedekteki adresler

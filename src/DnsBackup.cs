@@ -23,6 +23,10 @@ namespace NewWRLDPI
         public string V4 = "dhcp";      // "dhcp" ya da "ip,ip"
         public string V6 = "dhcp";
         public string DhcpV4 = "";      // DHCP'nin verdigi sunucular (bilgi; upstream icin)
+        // D9: statik liste bizim sunucularimiza benzese de (1.1.1.1, 8.8.8.8 ...) kullanicinin
+        // kendi elle yazdigi ayar; geri almada oldugu gibi geri yazilir.
+        public bool V4User;
+        public bool V6User;
 
         public bool V4IsDhcp { get { return IsDhcp(V4); } }
         public bool V6IsDhcp { get { return IsDhcp(V6); } }
@@ -67,6 +71,9 @@ namespace NewWRLDPI
                 sb.AppendLine("v4=" + (string.IsNullOrEmpty(i.V4) ? "dhcp" : i.V4));
                 sb.AppendLine("v6=" + (string.IsNullOrEmpty(i.V6) ? "dhcp" : i.V6));
                 sb.AppendLine("dhcp_v4=" + (i.DhcpV4 ?? ""));
+                // Yalnizca isaretliyse yazilir: eski yedeklerle bicim ayni kalir.
+                if (i.V4User) sb.AppendLine("v4_user=1");
+                if (i.V6User) sb.AppendLine("v6_user=1");
             }
             return sb.ToString();
         }
@@ -114,6 +121,8 @@ namespace NewWRLDPI
                         case "v4": cur.V4 = v; break;
                         case "v6": cur.V6 = v; break;
                         case "dhcp_v4": cur.DhcpV4 = v; break;
+                        case "v4_user": cur.V4User = v == "1"; break;
+                        case "v6_user": cur.V6User = v == "1"; break;
                     }
                 }
             }
@@ -167,11 +176,47 @@ namespace NewWRLDPI
             if (!b.V6IsDhcp && IsOurs(b.V6Servers())) b.V6 = "dhcp";
         }
 
+        // Listede yerel stub adresi (127.x / ::1) var mi? Bu adresler yalnizca program
+        // calisirken yanit verir; kalinti olarak geri yazilirsa internet kesilir.
+        public static bool HasLoopback(IEnumerable<string> servers)
+        {
+            if (servers == null) return false;
+            foreach (string raw in servers)
+            {
+                if (string.IsNullOrEmpty(raw)) continue;
+                string s = raw.Trim();
+                if (s.StartsWith("127.") || s == "::1") return true;
+            }
+            return false;
+        }
+
+        // D9: eski yedekte karsiligi olmayan arayuzun ilk anlik goruntusu. Bu ayari
+        // program degistirmedi (degistirseydi once yedeklerdi): kullanicinin elle yazdigi
+        // genel DNS (1.1.1.1, 8.8.8.8, 9.9.9.9 ...) oldugu gibi saklanir ve "kullanicinin"
+        // diye isaretlenir. Yalnizca yerel stub kalintisi (127.x / ::1) DHCP'ye cevrilir.
+        public static DnsIfaceBackup FromFirstSnapshot(DnsIfaceBackup f)
+        {
+            if (f == null) return null;
+            var b = new DnsIfaceBackup { Name = f.Name, Guid = f.Guid, V4 = f.V4, V6 = f.V6, DhcpV4 = f.DhcpV4 };
+            if (!b.V4IsDhcp && IsOurs(b.V4Servers()))
+            {
+                if (HasLoopback(b.V4Servers())) b.V4 = "dhcp";
+                else b.V4User = true;
+            }
+            if (!b.V6IsDhcp && IsOurs(b.V6Servers()))
+            {
+                if (HasLoopback(b.V6Servers())) b.V6 = "dhcp";
+                else b.V6User = true;
+            }
+            return b;
+        }
+
         // Yeni anlik goruntuyu eski yedekle arayuz basina birlestir:
-        //  - arayuz su an bizim sunucularimizi tasiyorsa eski yedek girdisi korunur
-        //    (gercek orijinal orada),
+        //  - arayuz su an bizim sunucularimizi tasiyorsa ve eski yedekte varsa eski
+        //    girdi korunur (gercek orijinal orada; program onu degistirdi),
         //  - eski yedekte olup yeni goruntude olmayan (kapali) arayuz kalir,
-        //  - geri kalan icin yeni goruntu (bizim -> dhcp'ye normalize edilmis) kullanilir.
+        //  - geri kalan icin yeni goruntu kullanilir (D9: FromFirstSnapshot; kullanicinin
+        //    elle yazdigi genel DNS korunur, yalnizca 127.x / ::1 kalintisi DHCP olur).
         public static DnsBackupFile Merge(DnsBackupFile existing, DnsBackupFile fresh)
         {
             var m = new DnsBackupFile();
@@ -188,10 +233,7 @@ namespace NewWRLDPI
                     if (old != null && oursNow)
                         pick = old;
                     else
-                    {
-                        pick = new DnsIfaceBackup { Name = f.Name, Guid = f.Guid, V4 = f.V4, V6 = f.V6, DhcpV4 = f.DhcpV4 };
-                        NormalizeOurs(pick);
-                    }
+                        pick = FromFirstSnapshot(f);
                     m.Interfaces.Add(pick);
                     seen.Add(Key(pick));
                 }
@@ -219,7 +261,8 @@ namespace NewWRLDPI
         // Geri yukleme plani (saf). upIfaces: (ad, guid) su an bagli arayuzler.
         //  - yedek varsa yedekteki HER arayuz geri yuklenir (kapali olsa da; netsh adla kabul eder),
         //    yedekte olmayan arayuze dokunulmaz; ad guid ile eslesen guncel addan alinir;
-        //  - bizim sunucularimizdan olusan statik liste asla geri yazilmaz (DHCP);
+        //  - bizim sunucularimizdan olusan statik liste geri yazilmaz (DHCP); yalnizca
+        //    yedekte kullanicinin diye isaretliyse (D9) yazilir, 127.x / ::1 hicbir zaman;
         //  - yedek yoksa bagli arayuzlerin hepsi DHCP.
         public static List<RestoreStep> RestorePlan(DnsBackupFile backup, IList<KeyValuePair<string, string>> upIfaces)
         {
@@ -242,11 +285,19 @@ namespace NewWRLDPI
                 string[] v6 = b.V6Servers();
                 // Gecersiz bir girdi varsa (bozuk/degistirilmis yedek) o aile DHCP'ye doner:
                 // netsh argumanina IP adresinden baska hicbir sey girmez.
-                s.V4 = (v4.Length == 0 || IsOurs(v4) || !AllValidServers(v4, false)) ? null : v4;
-                s.V6 = (v6.Length == 0 || IsOurs(v6) || !AllValidServers(v6, true)) ? null : v6;
+                s.V4 = (v4.Length == 0 || !RestorableOurs(v4, b.V4User) || !AllValidServers(v4, false)) ? null : v4;
+                s.V6 = (v6.Length == 0 || !RestorableOurs(v6, b.V6User) || !AllValidServers(v6, true)) ? null : v6;
                 plan.Add(s);
             }
             return plan;
+        }
+
+        // Bizim sunucularimiza benzemeyen liste her zaman geri yazilabilir; benzeyen
+        // liste yalnizca kullanicinin diye isaretliyse ve yerel stub adresi icermiyorsa.
+        private static bool RestorableOurs(string[] servers, bool userMarked)
+        {
+            if (!IsOurs(servers)) return true;
+            return userMarked && !HasLoopback(servers);
         }
 
         // netsh "name=\"...\"" argumanina guvenle girebilecek arayuz adi: bos degil,

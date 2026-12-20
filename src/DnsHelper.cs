@@ -703,8 +703,9 @@ namespace NewWRLDPI
         // ----------------------------------------------------------------
 
         // Mevcut ayari eski yedekle arayuz basina birlestirip yaz (DnsBackup.Merge):
-        // bizim sunucularimizi tasiyan arayuz icin eski girdi korunur, bizim olan
-        // statik liste asla "orijinal" diye kaydedilmez. false = yazilamadi; cagiran
+        // bizim sunucularimizi tasiyan arayuz icin eski girdi korunur; ilk anlik
+        // goruntude kullanicinin elle yazdigi genel DNS korunur (D9), 127.x kalintisi
+        // "orijinal" diye kaydedilmez. false = yazilamadi; cagiran
         // DNS'i DEGISTIRMEZ (yedeksiz degisiklik geri alinamaz).
         public static bool BackupIfNeeded(string appliedMode)
         {
@@ -973,7 +974,8 @@ namespace NewWRLDPI
 
         // Kilit altinda cagrilir. Plan saf (DnsBackup.RestorePlan): yedekteki her
         // arayuz, kapali olsa da, geri yuklenir; yedekte olmayana dokunulmaz; bizim
-        // sunucularimizdan olusan statik liste asla geri yazilmaz (DHCP).
+        // sunucularimizdan olusan statik liste yalnizca yedekte kullanicinin diye
+        // isaretliyse geri yazilir (D9), aksi halde DHCP.
         private static string ResetDnsLocked()
         {
             var backup = LoadBackup();

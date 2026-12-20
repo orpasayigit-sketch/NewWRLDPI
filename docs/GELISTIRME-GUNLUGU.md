@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| D9 | Çözüldü | 2026-12-20 | D9: elle yazilan genel DNS yedekte korunur ve geri yazilir |
 | U10 | Çözüldü | 2026-12-19 | U10: Tani relay yonlendirmesini sinkhole saymasin |
 | U12 | Çözüldü | 2026-12-18 | U12: kok kurulamazsa hosts yazma |
 | M13 | Çözüldü | 2026-12-17 | M13: ipv6 ve relay birlikteyken IPv6'yi filtreden dusurme |
@@ -27,6 +28,61 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-20 — D9: elle yazılan genel DNS geri alınabilsin (günlük ajan)
+
+**Madde:** D9 (Önerilen sıra 6; D11 ayrı gün). Önceki CI (`f794996`, U10) **başarılı**;
+HAFTALIK-ANALIZ'de `gelistirme` için açık takip notu yok.
+
+**Ne değişti**
+- `src/DnsBackup.cs`
+  - `DnsIfaceBackup`: yeni `V4User` / `V6User` alanları; yedekte yalnızca işaretliyse
+    `v4_user=1` / `v6_user=1` satırı yazılır (eski yedeklerin biçimi aynı, eski sürüm bu satırları
+    yok sayar).
+  - Yeni saf `HasLoopback(servers)` ve `FromFirstSnapshot(f)`: yedekte karşılığı olmayan arayüzün
+    anlık görüntüsünde statik liste "bizim" kümeye (1.1.1.1, 8.8.8.8, 9.9.9.9 …) benziyorsa artık
+    DHCP'ye çevrilmez, olduğu gibi saklanıp kullanıcının diye işaretlenir. Yalnızca 127.x / ::1
+    (yerel stub kalıntısı) DHCP olur.
+  - `Merge`: arayüz şu an bizim sunucularımızdaysa ve eski yedekte varsa eski girdi (işaretiyle)
+    korunur — "program değiştirdi" bilgisi budur; diğer her durumda `FromFirstSnapshot`.
+    `NormalizeOurs` artık `Merge`'de kullanılmıyor (testler için duruyor).
+  - `RestorePlan`: bizim kümeye benzeyen liste yalnızca işaretliyse ve loopback içermiyorsa
+    statik geri yazılır (`RestorableOurs`); işaretsiz (D9 öncesi) yedekler eskisi gibi DHCP.
+- `src/DnsHelper.cs`: yalnızca `BackupIfNeeded` / `ResetDnsLocked` yorumları.
+- `tests/DnsBackupTests.cs`: 4 yeni test (yedeksiz ilk görüntüde elle 8.8.8.8 korunur; iki
+  çalıştırma boyunca 9.9.9.9 korunup geri yazılır; işaret gidiş-dönüş + eski biçim; işaretli
+  127.0.0.1 asla geri yazılmaz). Eski "yedeksiz 1.1.1.1 → dhcp" beklentisi 127.0.0.1 / ::1 ile
+  değiştirildi.
+- `README.md`: DNS "Yedek" maddesi.
+
+**Yeni ayar:** yok (hata düzeltmesi).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi. 238 test:
+224 geçti, 8 atlandı (WinDivert.dll yok), 6 başarısız — öncekiyle aynı (`CertificateRequest` mono'da
+yok). Yeni 4 test geçti.
+
+**Windows'ta test (yönetici)**
+1. `test.ps1` → tüm testler geçmeli.
+2. `%ProgramData%\NewWRLDPI\dns-yedek.ini` yokken (gerekirse önce "DNS'i geri al") Wi-Fi/Ethernet
+   IPv4 DNS'ini elle `8.8.8.8` / `8.8.4.4` yapın.
+3. Programda DNS'i `Windows DoH` ile uygulayın. `dns-yedek.ini` içinde ilgili arayüzde
+   `v4=8.8.8.8,8.8.4.4` ve `v4_user=1` görünmeli.
+4. Programı kapatıp açın (yedek birleştirmesi tekrar çalışır); dosya aynı kalmalı.
+5. "DNS'i geri al": günlükte "… 1 statik …" yazmalı; `ipconfig /all` arayüzde yeniden
+   8.8.8.8 / 8.8.4.4 göstermeli (DHCP değil).
+6. DHCP'li arayüzde aynı akış: geri almadan sonra DHCP kalmalı (değişmemeli).
+
+**Bilinen riskler / kalan iş**
+- Program 1.1.1.1 yazmışken yedek kaybolursa (elle silinme ya da U9'un güvenilmeyen dosyayı
+  silmesi) sonraki ilk yedek o 1.1.1.1'i "kullanıcının" sanar; geri alma 1.1.1.1'i statik
+  bırakır. Ağ 1.1.1.1'i engelliyorsa açılıştaki `RecoverIfBroken` bunu yine düzeltemez (yedekte
+  "kullanıcının" yazdığı için aynı ayarı geri yazar). Madde metni bu durumu kabul ediyor; gerekirse
+  ileride işaretli ama çözümlemeyen ayarda DHCP'ye düşen bir istisna eklenebilir.
+- Kullanıcının 127.0.0.1'de kendi DNS proxy'si (dnscrypt vb.) varsa geri alma yine DHCP yapar
+  (bilinçli: kalıntı loopback interneti keser).
+- D11 (Windows DoH kayıtlarının silinmesi) açık; sıradaki madde.
 
 ---
 
