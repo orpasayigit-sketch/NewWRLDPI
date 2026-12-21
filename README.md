@@ -115,6 +115,14 @@ v1.3.0'dan itibaren program **DNS'i değiştirmeden önce sınar; sınama geçme
   şekilde korunur; yönetici olmayan bir hesabın bıraktığı ya da değiştirebildiği yedek dosyası
   yok sayılıp silinir (günlükte `Güvenlik: DNS yedeği … yok sayıldı` satırı) ve yedekteki adresler
   yalnızca geçerli IP ise geri yüklenir.
+- **Windows DoH kayıtları:** Windows 11'de 1.1.1.1, 8.8.8.8, 9.9.9.9 ve 2606:4700:4700::1111 için
+  Windows'un kendi DoH kayıtları hazır gelir (Ayarlar'daki "Şifreli DNS (HTTPS)" bunlara dayanır).
+  İlk yedekte bu dört sunucunun mevcut kaydı (`netsh dns show encryption`) de saklanır
+  (`doh=<ip>|<şablon>|<otomatik yükseltme>|<UDP geri düşme>`, kayıt yoksa `doh=<ip>|-`). Geri
+  almada önceden var olan kayıtlar eski şablon ve ayarlarıyla geri yazılır, yalnızca programın
+  eklediği kayıtlar silinir: `… DoH kayıtları önceki hâline döndürüldü (n önceden var olan kayıt
+  korundu)`. Bu bilgiyi taşımayan eski (v1.4.x) yedeklerde ya da yedek yokken kayıtlar eskisi gibi
+  silinir.
 - **Kurtarma:** Program açılırken (arayüz, arka plan, servis) önceki çalıştırmadan bozuk DNS
   kaldığını görürse (bizim yazdığımız sunucular var ama ad çözülmüyor) yedeği kendiliğinden geri
   yükler: `Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı`. Yedek yoksa (v1.2 ve

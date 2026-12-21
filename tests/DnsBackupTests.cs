@@ -28,6 +28,10 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("DnsBackup.Merge (D9): program degistirdiyse eski kullanici girdisi korunur", MergeKeepsUserAcrossRuns);
             TestRunner.Add("DnsBackup (D9): kullanici isareti gidis-donus, eski bicim isaretsiz", UserFlagRoundTrip);
             TestRunner.Add("DnsBackup.RestorePlan (D9): kullanicinin genel DNS'i geri yazilir, 127.x asla", RestorePlanUserDns);
+            TestRunner.Add("DnsBackup (D11): DoH kayit satirlari gidis-donus", DohRoundTrip);
+            TestRunner.Add("DnsBackup.ParseDohLine (D11): bilinmeyen sunucu / bozuk satir reddedilir", DohLineInvalid);
+            TestRunner.Add("DnsBackup.DohRestorePlan (D11): onceden kayitli geri yazilir, digerleri silinir", DohPlan);
+            TestRunner.Add("DnsBackup.Merge (D11): DoH bilgisi ilk yedekten korunur", DohMerge);
         }
 
         private static void NormalizeOurs()
@@ -309,6 +313,82 @@ namespace NewWRLDPI.Tests
             var plan = DnsBackup.RestorePlan(b, Up("Ethernet", "{B}"));
             Assert.Equal(1, plan.Count, "tirnakli ad atlanir");
             Assert.Equal("Ethernet", plan[0].Name, "gecerli ad kalir");
+        }
+
+        private const string CfTpl = "https://cloudflare-dns.com/dns-query";
+
+        private static void DohRoundTrip()
+        {
+            var f = new DnsBackupFile { AppliedMode = "doh_windows" };
+            f.DohRegs.Add(new DohRegBackup { Server = "1.1.1.1", Registered = true, Template = CfTpl, AutoUpgrade = false, UdpFallback = true });
+            f.DohRegs.Add(new DohRegBackup { Server = "9.9.9.9", Registered = false });
+            f.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}" });
+            string text = f.Serialize();
+            Assert.True(text.Contains("doh=1.1.1.1|" + CfTpl + "|no|yes"), "satir yazilmali: " + text);
+            Assert.True(text.Contains("doh=9.9.9.9|-"), "kayitsiz satir");
+            var g = DnsBackupFile.Parse(text);
+            Assert.NotNull(g, "ayristirilmali");
+            Assert.Equal(2, g.DohRegs.Count, "iki kayit");
+            DohRegBackup a = DnsBackup.FindDoh(g, "1.1.1.1");
+            Assert.NotNull(a, "1.1.1.1");
+            Assert.True(a.Registered && !a.AutoUpgrade && a.UdpFallback, "bayraklar korunur");
+            Assert.Equal(CfTpl, a.Template, "sablon");
+            Assert.False(DnsBackup.FindDoh(g, "9.9.9.9").Registered, "9.9.9.9 kayitsiz");
+            Assert.Null(DnsBackup.FindDoh(g, "8.8.8.8"), "bilgi yok");
+            Assert.Equal(1, g.Interfaces.Count, "arayuz bozulmaz");
+            // D11 oncesi yedek: doh satiri yok.
+            var old = DnsBackupFile.Parse("# NewWRLDPI DNS yedegi\napplied_mode=doh_windows\n[iface]\nname=Wi-Fi\nguid={A}\nv4=dhcp\n");
+            Assert.NotNull(old, "eski bicim");
+            Assert.Equal(0, old.DohRegs.Count, "eski bicimde DoH bilgisi yok");
+        }
+
+        private static void DohLineInvalid()
+        {
+            Assert.Null(DnsBackup.ParseDohLine("10.0.0.1|-"), "bilinmeyen sunucu");
+            Assert.Null(DnsBackup.ParseDohLine("1.1.1.1|http://x/dns-query|no|no"), "https degil");
+            Assert.Null(DnsBackup.ParseDohLine("1.1.1.1|" + CfTpl + "|belki|no"), "bayrak gecersiz");
+            Assert.Null(DnsBackup.ParseDohLine("1.1.1.1|" + CfTpl), "eksik alan");
+            Assert.Null(DnsBackup.ParseDohLine("1.1.1.1|https://a b/|no|no"), "bosluklu sablon");
+            Assert.Null(DnsBackup.ParseDohLine(""), "bos");
+            Assert.NotNull(DnsBackup.ParseDohLine("2606:4700:4700::1111|" + CfTpl + "|yes|no"), "IPv6 kabul");
+        }
+
+        private static void DohPlan()
+        {
+            var none = DnsBackup.DohRestorePlan(null);
+            Assert.Equal(DnsBackup.DohServers.Length, none.Count, "her sunucu icin bir adim");
+            foreach (var st in none) Assert.Null(st.Restore, "yedek yoksa hepsi silinir: " + st.Server);
+
+            var f = new DnsBackupFile();
+            f.DohRegs.Add(new DohRegBackup { Server = "1.1.1.1", Registered = true, Template = CfTpl });
+            f.DohRegs.Add(new DohRegBackup { Server = "8.8.8.8", Registered = false });
+            f.DohRegs.Add(new DohRegBackup { Server = "9.9.9.9", Registered = true, Template = "https://a\"b" });
+            var plan = DnsBackup.DohRestorePlan(f);
+            foreach (var st in plan)
+            {
+                if (st.Server == "1.1.1.1") { Assert.NotNull(st.Restore, "1.1.1.1 geri yazilir"); Assert.Equal(CfTpl, st.Restore.Template, "sablon"); }
+                else Assert.Null(st.Restore, st.Server + " silinir");
+            }
+        }
+
+        private static void DohMerge()
+        {
+            var fresh = new DnsBackupFile();
+            fresh.DohRegs.Add(new DohRegBackup { Server = "1.1.1.1", Registered = true, Template = CfTpl });
+            var m = DnsBackup.Merge(null, fresh);
+            Assert.Equal(1, m.DohRegs.Count, "ilk yedek yeni goruntunun bilgisini alir");
+
+            var existing = new DnsBackupFile();
+            existing.DohRegs.Add(new DohRegBackup { Server = "1.1.1.1", Registered = false });
+            var fresh2 = new DnsBackupFile();
+            fresh2.DohRegs.Add(new DohRegBackup { Server = "1.1.1.1", Registered = true, Template = CfTpl, AutoUpgrade = true });
+            m = DnsBackup.Merge(existing, fresh2);
+            Assert.Equal(1, m.DohRegs.Count, "tek kayit");
+            Assert.False(m.DohRegs[0].Registered, "eski yedekteki orijinal korunur (programin kaydi orijinal sayilmaz)");
+
+            var legacy = new DnsBackupFile();   // D11 oncesi: bilgi yok
+            m = DnsBackup.Merge(legacy, fresh2);
+            Assert.Equal(0, m.DohRegs.Count, "D11 oncesi yedekte sonradan bilgi eklenmez");
         }
     }
 }

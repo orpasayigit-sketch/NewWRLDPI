@@ -16,6 +16,10 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("NetshDoh: bilinmeyen etiket, sablondan sonraki satir konumla okunur", Positional);
             TestRunner.Add("NetshDoh: deger taninmiyorsa Unknown, Usable kabul eder", UnknownValue);
             TestRunner.Add("NetshDoh.ParseYesNo: evet/hayir/yes/no/bilinmeyen", YesNo);
+            TestRunner.Add("NetshDoh.ParseRegistration (D11): Windows 11 hazir girdisi okunur", RegEnglish);
+            TestRunner.Add("NetshDoh.ParseRegistration (D11): kayit yok / bos -> Registered=false", RegNone);
+            TestRunner.Add("NetshDoh.ParseRegistration (D11): bilinmeyen etiketler konumla okunur", RegPositional);
+            TestRunner.Add("NetshDoh.ParseRegistration (D11): guvensiz sablon -> null", RegUnsafe);
         }
 
         private static string Show(string tplLine, string autoLine, string udpLine)
@@ -97,6 +101,55 @@ namespace NewWRLDPI.Tests
             Assert.Equal(0, NetshDoh.ParseYesNo("HAYIR".ToLowerInvariant()), "hayir kucuk");
             Assert.Equal(-1, NetshDoh.ParseYesNo("belki"), "bilinmeyen");
             Assert.Equal(-1, NetshDoh.ParseYesNo(null), "null");
+        }
+
+        private static void RegEnglish()
+        {
+            string o = Show("DNS-over-HTTPS template          : " + Tpl,
+                            "Auto-upgrade                     : no",
+                            "UDP-fallback                     : yes");
+            DohRegBackup r = NetshDoh.ParseRegistration("1.1.1.1", o);
+            Assert.NotNull(r, "kayit okunmali");
+            Assert.True(r.Registered, "kayitli");
+            Assert.Equal(Tpl, r.Template, "sablon");
+            Assert.False(r.AutoUpgrade, "otomatik yukseltme kapali");
+            Assert.True(r.UdpFallback, "udp geri dusme acik");
+            Assert.Equal("1.1.1.1", r.Server, "sunucu");
+        }
+
+        private static void RegNone()
+        {
+            DohRegBackup r = NetshDoh.ParseRegistration("8.8.8.8", "There are no encryption settings for 8.8.8.8.");
+            Assert.NotNull(r, "bilgi var");
+            Assert.False(r.Registered, "kayit yok");
+            r = NetshDoh.ParseRegistration("8.8.8.8", "");
+            Assert.NotNull(r, "bos cikti");
+            Assert.False(r.Registered, "bos cikti kayit yok");
+        }
+
+        private static void RegPositional()
+        {
+            string o = Show("Sablon                           : " + Tpl,
+                            "Etiket1                          : Evet",
+                            "Etiket2                          : Hayir");
+            DohRegBackup r = NetshDoh.ParseRegistration("1.1.1.1", o);
+            Assert.NotNull(r, "okunmali");
+            Assert.True(r.AutoUpgrade, "1. satir otomatik yukseltme");
+            Assert.False(r.UdpFallback, "2. satir udp");
+            string bad = Show("Sablon                           : " + Tpl,
+                              "Etiket1                          : ???",
+                              "Etiket2                          : ???");
+            r = NetshDoh.ParseRegistration("1.1.1.1", bad);
+            Assert.False(r.AutoUpgrade, "okunamayan -> no");
+            Assert.False(r.UdpFallback, "okunamayan -> no");
+        }
+
+        private static void RegUnsafe()
+        {
+            string o = Show("DNS-over-HTTPS template          : https://x\"y/dns-query",
+                            "Auto-upgrade                     : no",
+                            "UDP-fallback                     : no");
+            Assert.Null(NetshDoh.ParseRegistration("1.1.1.1", o), "tirnakli sablon reddedilir");
         }
     }
 }

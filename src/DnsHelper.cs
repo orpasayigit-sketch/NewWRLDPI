@@ -221,6 +221,63 @@ namespace NewWRLDPI
             return DohRegState.Unknown;
         }
 
+        // D11: programdan onceki kaydi oku. Ciktida https:// sablonu yoksa kayit yok sayilir
+        // (Registered = false). Sablon guvensizse null (bilgi yok; geri almada eskisi gibi silinir).
+        // Otomatik yukseltme / UDP geri dusme okunamazsa "no" (Windows 11 hazir girdilerinin
+        // degeri) kabul edilir.
+        public static DohRegBackup ParseRegistration(string server, string output)
+        {
+            var r = new DohRegBackup { Server = server, Registered = false };
+            if (string.IsNullOrEmpty(output)) return r;
+            string[] lines = output.Replace("\r", "").Split('\n');
+            int tplLine = -1;
+            string tpl = null;
+            for (int i = 0; i < lines.Length && tplLine < 0; i++)
+            {
+                int at = lines[i].IndexOf("https://", StringComparison.OrdinalIgnoreCase);
+                if (at < 0) continue;
+                int end = at;
+                while (end < lines[i].Length && !char.IsWhiteSpace(lines[i][end])) end++;
+                tpl = lines[i].Substring(at, end - at);
+                tplLine = i;
+            }
+            if (tplLine < 0) return r;
+            if (!DnsBackup.IsSafeDohTemplate(tpl)) return null;
+            r.Registered = true;
+            r.Template = tpl;
+            r.AutoUpgrade = ReadFlag(lines, tplLine, false) > 0;
+            r.UdpFallback = ReadFlag(lines, tplLine, true) > 0;
+            return r;
+        }
+
+        // Once etikete gore; bulunamazsa sablon satirindan sonraki 1. (otomatik yukseltme)
+        // ya da 2. (UDP geri dusme) "etiket : deger" satiri. 1 / 0 / -1 (okunamadi).
+        private static int ReadFlag(string[] lines, int tplLine, bool udp)
+        {
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string label, value;
+                if (!SplitLabel(lines[i], out label, out value)) continue;
+                bool match = udp ? IsUdpFallbackLabel(label) : IsAutoUpgradeLabel(label);
+                if (match) return ParseYesNo(value);
+            }
+            int want = udp ? 2 : 1, n = 0;
+            for (int i = tplLine + 1; i < lines.Length; i++)
+            {
+                string label, value;
+                if (!SplitLabel(lines[i], out label, out value)) continue;
+                n++;
+                if (n == want) return ParseYesNo(value);
+            }
+            return -1;
+        }
+
+        private static bool IsUdpFallbackLabel(string label)
+        {
+            string l = label.ToLowerInvariant();
+            return l.IndexOf("udp", StringComparison.Ordinal) >= 0;
+        }
+
         private static bool SplitLabel(string line, out string label, out string value)
         {
             label = ""; value = "";
@@ -713,10 +770,60 @@ namespace NewWRLDPI
             {
                 var existing = LoadBackup();
                 var fresh = DnsBackup.Snapshot(appliedMode);
+                // D11: DoH kayitlarinin orijinali yalnizca ilk yedekte okunur (sonrasinda
+                // gorulen kayit programin kendisinindir; Merge eski yedektekini korur).
+                if (existing == null) fresh.DohRegs.AddRange(CaptureDohRegs());
                 SaveBackup(DnsBackup.Merge(existing, fresh));
                 return true;
             }
             catch { return false; }
+        }
+
+        // D11: programin dokunacagi sunucularin mevcut Windows DoH kayitlari. netsh
+        // calismazsa / zaman asimina ugrarsa o sunucu listeye girmez (bilgi yok: geri
+        // almada eskisi gibi silinir). Windows 10'da bu komut yok; liste bos doner.
+        private static List<DohRegBackup> CaptureDohRegs()
+        {
+            var l = new List<DohRegBackup>();
+            try { if (!IsWindows11()) return l; }
+            catch { return l; }
+            foreach (string s in DnsBackup.DohServers)
+            {
+                try
+                {
+                    int code;
+                    string o = RunNetsh("dns show encryption server=" + s, out code);
+                    if (code == -1) continue;
+                    DohRegBackup r = NetshDoh.ParseRegistration(s, o);
+                    if (r != null) l.Add(r);
+                }
+                catch { }
+            }
+            return l;
+        }
+
+        // D11: DoH kayitlarini programdan onceki hâline dondur (DnsBackup.DohRestorePlan):
+        // onceden kayitli olan sunucu eski sablon / ayarlariyla geri yazilir, olmayanin
+        // (ya da bilgi bulunmayanin) kaydi silinir. Donus: geri yazilan kayit sayisi.
+        private static int RestoreDohRegs(DnsBackupFile backup)
+        {
+            int kept = 0;
+            foreach (var st in DnsBackup.DohRestorePlan(backup))
+            {
+                if (st.Restore == null)
+                {
+                    RunNetsh("dns delete encryption server=" + st.Server);
+                    continue;
+                }
+                string opts = " dohtemplate=" + st.Restore.Template
+                    + " autoupgrade=" + (st.Restore.AutoUpgrade ? "yes" : "no")
+                    + " udpfallback=" + (st.Restore.UdpFallback ? "yes" : "no");
+                int code;
+                RunNetsh("dns set encryption server=" + st.Server + opts, out code);
+                if (code != 0) RunNetsh("dns add encryption server=" + st.Server + opts, out code);
+                if (code == 0) kept++;
+            }
+            return kept;
         }
 
         // ----------------------------------------------------------------
@@ -902,8 +1009,8 @@ namespace NewWRLDPI
         {
             if (!BackupIfNeeded("local_stub"))
                 throw new IOException("mevcut DNS ayarı yedeklenemedi (" + BackupPath + "); DNS değiştirilmedi.");
-            foreach (string ip in new[] { "1.1.1.1", "8.8.8.8", "9.9.9.9", "2606:4700:4700::1111" })
-                RunNetsh("dns delete encryption server=" + ip);
+            // D11: yalnizca programin ekledigi kayitlar kalkar; Windows'un / kullanicinin kayitlari kalir.
+            RestoreDohRegs(LoadBackup());
             foreach (var ni in GetConnectedInterfaces())
             {
                 RunNetsh("interface ip set dns name=\"" + ni.Name + "\" static " + v4 + " primary validate=no");
@@ -1004,15 +1111,19 @@ namespace NewWRLDPI
                 else
                     RunNetsh("interface ipv6 set dns name=\"" + st.Name + "\" dhcp");
             }
-            foreach (string ip in new[] { "1.1.1.1", "8.8.8.8", "9.9.9.9", "2606:4700:4700::1111" })
-                RunNetsh("dns delete encryption server=" + ip);
+            // D11: Windows'un / kullanicinin onceden var olan DoH kayitlari geri yazilir,
+            // yalnizca programin ekledikleri silinir (yedek yoksa ya da D11 oncesiyse hepsi silinir).
+            int dohKept = RestoreDohRegs(backup);
             FlushDns();
             DnsBackup.Delete(BackupPath);
             DnsBackup.Delete(LegacyBackupPath);
             Current = null;
+            string dohMsg = dohKept > 0
+                ? "DoH kayıtları önceki hâline döndürüldü (" + dohKept + " önceden var olan kayıt korundu)."
+                : "DoH kayıtları kaldırıldı.";
             return backup == null
-                ? "DNS otomatiğe (DHCP) döndürüldü ve DoH kayıtları kaldırıldı."
-                : "DNS yedekten geri yüklendi (" + plan.Count + " arayüz, " + restoredStatic + " statik, diğerleri DHCP); DoH kayıtları kaldırıldı.";
+                ? "DNS otomatiğe (DHCP) döndürüldü ve " + dohMsg
+                : "DNS yedekten geri yüklendi (" + plan.Count + " arayüz, " + restoredStatic + " statik, diğerleri DHCP); " + dohMsg;
         }
 
         // Tani raporu icin kisa durum satiri.

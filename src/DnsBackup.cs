@@ -49,6 +49,24 @@ namespace NewWRLDPI
         }
     }
 
+    // D11: programdan onceki Windows DoH kaydi ("netsh dns show encryption server=<ip>").
+    // Registered = false: sunucunun kaydi yoktu (geri almada silinir).
+    internal sealed class DohRegBackup
+    {
+        public string Server;
+        public bool Registered;
+        public string Template = "";
+        public bool AutoUpgrade;
+        public bool UdpFallback;
+    }
+
+    // D11: geri almada bir sunucunun DoH kaydi icin yapilacak is. Restore null = sil.
+    internal sealed class DohRestoreStep
+    {
+        public string Server;
+        public DohRegBackup Restore;
+    }
+
     internal sealed class DnsBackupFile
     {
         private const string Header = "# NewWRLDPI DNS yedegi";
@@ -56,6 +74,8 @@ namespace NewWRLDPI
         public DateTime Created = DateTime.Now;
         public string AppliedMode = "";
         public List<DnsIfaceBackup> Interfaces = new List<DnsIfaceBackup>();
+        // D11: yalnizca ilk yedekte (program hicbir seyi degistirmeden once) doldurulur.
+        public List<DohRegBackup> DohRegs = new List<DohRegBackup>();
 
         public string Serialize()
         {
@@ -63,6 +83,15 @@ namespace NewWRLDPI
             sb.AppendLine(Header);
             sb.AppendLine("created=" + Created.ToString("o", CultureInfo.InvariantCulture));
             sb.AppendLine("applied_mode=" + (AppliedMode ?? ""));
+            // D11: "doh=<ip>|-" (kayit yoktu) ya da "doh=<ip>|<sablon>|<yes/no>|<yes/no>".
+            // Eski surumler bu satirlari yok sayar.
+            foreach (var d in DohRegs)
+            {
+                if (d == null || !DnsBackup.IsDohServer(d.Server)) continue;
+                if (!d.Registered) { sb.AppendLine("doh=" + d.Server + "|-"); continue; }
+                if (!DnsBackup.IsSafeDohTemplate(d.Template)) continue;
+                sb.AppendLine("doh=" + d.Server + "|" + d.Template + "|" + (d.AutoUpgrade ? "yes" : "no") + "|" + (d.UdpFallback ? "yes" : "no"));
+            }
             foreach (var i in Interfaces)
             {
                 sb.AppendLine("[iface]");
@@ -111,6 +140,11 @@ namespace NewWRLDPI
                             f.Created = dt;
                     }
                     else if (k == "applied_mode") { f.AppliedMode = v; seen = true; }
+                    else if (k == "doh")
+                    {
+                        DohRegBackup d = DnsBackup.ParseDohLine(v);
+                        if (d != null && DnsBackup.FindDoh(f, d.Server) == null) f.DohRegs.Add(d);
+                    }
                 }
                 else
                 {
@@ -152,6 +186,72 @@ namespace NewWRLDPI
             "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112",
             "2606:4700:4700::1111"
         };
+
+        // D11: programin DoH kaydini ekledigi / guncelledigi sunucular (DnsHelper.SetDohWindows).
+        public static readonly string[] DohServers = { "1.1.1.1", "8.8.8.8", "9.9.9.9", "2606:4700:4700::1111" };
+
+        public static bool IsDohServer(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            foreach (string d in DohServers)
+                if (string.Equals(d, s, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        // netsh "dohtemplate=" argumanina guvenle girebilecek sablon: https://, bosluk,
+        // tirnak ve denetim karakteri yok, makul uzunlukta (U9: yedek dosyasina tam guvenilmez).
+        public static bool IsSafeDohTemplate(string t)
+        {
+            if (string.IsNullOrEmpty(t) || t.Length > 256) return false;
+            if (!t.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || t.Length <= 8) return false;
+            foreach (char c in t)
+                if (c <= 0x20 || c == '"' || c == 0x7F || c == '|') return false;
+            return true;
+        }
+
+        // "doh=" satirinin degeri: "<ip>|-" ya da "<ip>|<sablon>|<yes/no>|<yes/no>".
+        // Gecersiz / bilinmeyen sunucu -> null (o sunucu icin bilgi yok sayilir).
+        public static DohRegBackup ParseDohLine(string v)
+        {
+            if (string.IsNullOrEmpty(v)) return null;
+            string[] p = v.Split('|');
+            if (p.Length < 2) return null;
+            string server = p[0].Trim();
+            if (!IsDohServer(server)) return null;
+            if (p.Length == 2 && p[1].Trim() == "-")
+                return new DohRegBackup { Server = server, Registered = false };
+            if (p.Length != 4) return null;
+            string tpl = p[1].Trim();
+            if (!IsSafeDohTemplate(tpl)) return null;
+            string au = p[2].Trim().ToLowerInvariant();
+            string uf = p[3].Trim().ToLowerInvariant();
+            if ((au != "yes" && au != "no") || (uf != "yes" && uf != "no")) return null;
+            return new DohRegBackup { Server = server, Registered = true, Template = tpl, AutoUpgrade = au == "yes", UdpFallback = uf == "yes" };
+        }
+
+        public static DohRegBackup FindDoh(DnsBackupFile f, string server)
+        {
+            if (f == null || f.DohRegs == null) return null;
+            foreach (var d in f.DohRegs)
+                if (d != null && string.Equals(d.Server, server, StringComparison.OrdinalIgnoreCase)) return d;
+            return null;
+        }
+
+        // D11: geri almada DoH kayitlari plani (saf). Yedekte programdan once kayitli
+        // gorunen sunucu (Windows 11'in hazir girdileri ya da kullanicinin kendi kaydi)
+        // eski sablon ve ayarlariyla geri yazilir; kaydi olmayan ya da hakkinda bilgi
+        // bulunmayan (yedek yok / D11 oncesi yedek) sunucunun kaydi eskisi gibi silinir.
+        public static List<DohRestoreStep> DohRestorePlan(DnsBackupFile backup)
+        {
+            var plan = new List<DohRestoreStep>();
+            foreach (string s in DohServers)
+            {
+                DohRegBackup d = FindDoh(backup, s);
+                bool keep = d != null && d.Registered && IsSafeDohTemplate(d.Template);
+                plan.Add(new DohRestoreStep { Server = s, Restore = keep ? d : null });
+            }
+            return plan;
+        }
 
         public static bool IsOurs(IEnumerable<string> servers)
         {
@@ -222,6 +322,10 @@ namespace NewWRLDPI
             var m = new DnsBackupFile();
             m.AppliedMode = fresh != null ? fresh.AppliedMode : (existing != null ? existing.AppliedMode : "");
             if (existing != null) m.Created = existing.Created;
+            // D11: DoH kayitlarinin "orijinali" ilk yedektedir; sonraki goruntuler programin
+            // kendi kaydini gorur. Eski yedek varsa (D11 oncesi, bilgisiz olsa bile) o korunur.
+            DnsBackupFile dohSrc = existing != null ? existing : fresh;
+            if (dohSrc != null && dohSrc.DohRegs != null) m.DohRegs.AddRange(dohSrc.DohRegs);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (fresh != null)
             {

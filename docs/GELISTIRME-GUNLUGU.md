@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| D11 | Çözüldü | 2026-12-21 | D11: geri almada Windows DoH kayitlarini koru |
 | D9 | Çözüldü | 2026-12-20 | D9: elle yazilan genel DNS yedekte korunur ve geri yazilir |
 | U10 | Çözüldü | 2026-12-19 | U10: Tani relay yonlendirmesini sinkhole saymasin |
 | U12 | Çözüldü | 2026-12-18 | U12: kok kurulamazsa hosts yazma |
@@ -28,6 +29,68 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-21 — D11: geri alma Windows'un DoH kayıtlarını silmesin (günlük ajan)
+
+**Madde:** D11 (Önerilen sıra 6, D9'un eşi). Önceki CI (`f7910e5`, D9) **başarılı**;
+HAFTALIK-ANALIZ'de `gelistirme` için açık takip notu yok.
+
+**Ne değişti**
+- `src/DnsBackup.cs`
+  - Yeni `DohRegBackup` (sunucu, kayıtlı mı, şablon, otomatik yükseltme, UDP geri düşme) ve
+    `DohRestoreStep`; `DnsBackupFile.DohRegs` listesi. Yedekte başlık bölümünde
+    `doh=<ip>|-` ya da `doh=<ip>|<şablon>|yes/no|yes/no` satırları (eski sürümler yok sayar).
+  - Yeni saf `DohServers`, `IsDohServer`, `IsSafeDohTemplate` (https://, boşluk/tırnak/`|`/denetim
+    karakteri yok, ≤256), `ParseDohLine`, `FindDoh`, `DohRestorePlan`.
+  - `Merge`: DoH bilgisi eski yedek varsa ondan (D11 öncesi bilgisiz yedek dahil), yoksa yeni
+    görüntüden alınır — programın kendi kaydı hiçbir zaman "orijinal" sayılmaz.
+- `src/DnsHelper.cs`
+  - `NetshDoh.ParseRegistration` (saf): `netsh dns show encryption` çıktısından ilk `https://`
+    şablonunu, otomatik yükseltme ve UDP geri düşme değerini okur (önce etiket, yoksa şablondan
+    sonraki 1./2. satır; okunamazsa `no`). Şablon yoksa "kayıt yok"; güvensiz şablon → `null`.
+  - `CaptureDohRegs`: yalnızca Windows 11'de ve yalnızca ilk yedekte (`BackupIfNeeded`,
+    `existing == null`) dört sunucunun kaydını okur. netsh zaman aşımı/hata → o sunucu için bilgi
+    yok.
+  - `RestoreDohRegs`: plana göre önceden kayıtlı olanı `dns set encryption` (olmazsa `add`) ile eski
+    şablon/ayarlarla geri yazar, diğerlerini eskisi gibi `dns delete encryption` ile siler.
+  - `ResetDnsLocked` ve `SetLocalStubDns` artık koşulsuz silmek yerine `RestoreDohRegs` kullanıyor;
+    geri alma mesajı korunan kayıt sayısını söylüyor.
+- `tests/NetshDohTests.cs` (+4), `tests/DnsBackupTests.cs` (+4): ayrıştırma, gidiş-dönüş, bozuk
+  satır reddi, plan ve birleştirme.
+- `README.md`: DNS bölümüne "Windows DoH kayıtları" maddesi.
+
+**Yeni ayar:** yok (hata düzeltmesi).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi. 246 test:
+232 geçti, 8 atlandı (WinDivert.dll yok), 6 başarısız — öncekiyle aynı (`CertificateRequest` mono'da
+yok). Yeni 8 test geçti.
+
+**Windows'ta test (Windows 11, yönetici)**
+1. `test.ps1` → tüm testler geçmeli.
+2. Önce "DNS'i geri al" (yedek kalmasın). `netsh dns show encryption` çıktısını kaydedin
+   (1.1.1.1 / 8.8.8.8 / 9.9.9.9 `Auto-upgrade: no` ile görünmeli).
+3. Programda DNS'i `Windows DoH` ile uygulayın. `%ProgramData%\NewWRLDPI\dns-yedek.ini` içinde dört
+   `doh=` satırı olmalı (ör. `doh=1.1.1.1|https://cloudflare-dns.com/dns-query|no|no`).
+   `netsh dns show encryption server=1.1.1.1` şimdi `Auto-upgrade: yes` göstermeli.
+4. "DNS'i geri al": günlükte `DoH kayıtları önceki hâline döndürüldü (n önceden var olan kayıt
+   korundu)` yazmalı. `netsh dns show encryption` 2. adımdaki çıktıyla aynı olmalı (kayıtlar silinmemiş,
+   `Auto-upgrade: no`'ya dönmüş).
+5. Ayarlar → Ağ → DNS sunucusu ataması → 1.1.1.1 + "Şifreli (yalnızca HTTPS)" seçilebilmeli ve şablon
+   otomatik dolmalı.
+6. Türkçe Windows'ta 3. adımdaki `doh=` satırlarında şablonun ve `no/no`'nun doğru okunduğunu
+   kontrol edin (etiketler Türkçeyse konumla okunur).
+
+**Bilinen riskler / kalan iş**
+- D11 öncesi bir yedek varken (v1.4.x'ten yükseltme, DNS uygulanmış durumda) geri alma eskisi gibi
+  kayıtları siler; bir sonraki uygulamada bilgi toplanır.
+- Yedek kaybolursa (elle silme / U9'un güvenilmeyen dosyayı silmesi) ve programın kaydı duruyorsa,
+  sonraki ilk yedek programın `autoupgrade=yes` kaydını orijinal sanar ve geri yazar (silinmez).
+  Zararı küçük: arayüz DNS'i zaten geri alınır.
+- Kullanıcı Ayarlar'dan farklı bir şablon seçtiyse tam olarak o şablon geri yazılır; netsh `set`
+  başarısızsa `add` denenir, ikisi de olmazsa o kayıt eksik kalır (günlükte sayı düşer).
+- Sıradaki: Önerilen sıra 7 — **U13**, **D14**, **M15**.
 
 ---
 
