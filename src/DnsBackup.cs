@@ -368,7 +368,15 @@ namespace NewWRLDPI
         //  - bizim sunucularimizdan olusan statik liste geri yazilmaz (DHCP); yalnizca
         //    yedekte kullanicinin diye isaretliyse (D9) yazilir, 127.x / ::1 hicbir zaman;
         //  - yedek yoksa bagli arayuzlerin hepsi DHCP.
+        // honorUserOurs=false (otomatik kurtarma yollari): bizim sunucularimiza benzeyen liste
+        // kullanicinin diye isaretli olsa da DHCP'ye doner; cagiran bu sunucularin bu agda
+        // calismadigini az once gordu (D9 takibi: v1.2 oncesinden kalan statik 1.1.1.1).
         public static List<RestoreStep> RestorePlan(DnsBackupFile backup, IList<KeyValuePair<string, string>> upIfaces)
+        {
+            return RestorePlan(backup, upIfaces, true);
+        }
+
+        public static List<RestoreStep> RestorePlan(DnsBackupFile backup, IList<KeyValuePair<string, string>> upIfaces, bool honorUserOurs)
         {
             var plan = new List<RestoreStep>();
             if (backup == null)
@@ -389,8 +397,8 @@ namespace NewWRLDPI
                 string[] v6 = b.V6Servers();
                 // Gecersiz bir girdi varsa (bozuk/degistirilmis yedek) o aile DHCP'ye doner:
                 // netsh argumanina IP adresinden baska hicbir sey girmez.
-                s.V4 = (v4.Length == 0 || !RestorableOurs(v4, b.V4User) || !AllValidServers(v4, false)) ? null : v4;
-                s.V6 = (v6.Length == 0 || !RestorableOurs(v6, b.V6User) || !AllValidServers(v6, true)) ? null : v6;
+                s.V4 = (v4.Length == 0 || !RestorableOurs(v4, b.V4User && honorUserOurs) || !AllValidServers(v4, false)) ? null : v4;
+                s.V6 = (v6.Length == 0 || !RestorableOurs(v6, b.V6User && honorUserOurs) || !AllValidServers(v6, true)) ? null : v6;
                 plan.Add(s);
             }
             return plan;

@@ -549,7 +549,7 @@ namespace NewWRLDPI
                             bool haveBackup = LoadBackup() != null;
                             if (DnsPolicy.ShouldRevertToBackup(cfg.DnsMode, decided, ours, haveBackup, netOk))
                             {
-                                try { res.Message += " Önceki çalıştırmadan kalan DoH ayarı bu ağda erişilemez; eski ayara dönüldü: " + ResetDnsLocked(); }
+                                try { res.Message += " Önceki çalıştırmadan kalan DoH ayarı bu ağda erişilemez; eski ayara dönüldü: " + ResetDnsLocked(false); }
                                 catch (Exception ex) { res.Message += " (eski DNS ayarına dönülemedi: " + ex.Message + ")"; }
                             }
                             else if (!netOk)
@@ -597,7 +597,7 @@ namespace NewWRLDPI
                             : "DoH motor kapalıyken erişilemiyor (" + detail + "); DNS ayarı geri alınıyor.");
                     }
                     if (DnsPolicy.OnTeardown(cur.ModeApplied, probeOk) != TeardownAction.Reset) return;
-                    try { log("DNS geri alındı: " + ResetDnsLocked()); }
+                    try { log("DNS geri alındı: " + ResetDnsLocked(true)); }
                     catch (Exception ex) { log("DNS geri alınamadı: " + ex.Message); }
                 }
             }
@@ -645,7 +645,7 @@ namespace NewWRLDPI
                             log("DNS bizim sunucularda ve ad çözülmüyor, ama ağın çalıştığı doğrulanamadı (ağ henüz hazır olmayabilir). Dokunulmadı.");
                             return false;
                         }
-                        log("Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı. " + ResetDnsLocked());
+                        log("Önceki çalıştırmadan kalan bozuk DNS ayarı geri alındı. " + ResetDnsLocked(false));
                         return true;
                     }
                     bool dhcpResolves = DhcpServerResolves();
@@ -654,7 +654,7 @@ namespace NewWRLDPI
                         log("DNS bizim sunucularda ve ad çözülmüyor; yedek yok, DHCP DNS'i de yanıt vermiyor (ağ yok olabilir). Dokunulmadı; gerekirse 'DNS'i geri al'.");
                         return false;
                     }
-                    log("Eski sürümden kalan (yedeksiz) DNS ayarı DHCP'ye döndürüldü. " + ResetDnsLocked());
+                    log("Eski sürümden kalan (yedeksiz) DNS ayarı DHCP'ye döndürüldü. " + ResetDnsLocked(false));
                     return true;
                 }
             }
@@ -1075,7 +1075,7 @@ namespace NewWRLDPI
         public static string ResetDns()
         {
             Mutex m = AcquireCrossProcess();
-            try { lock (_sync) return ResetDnsLocked(); }
+            try { lock (_sync) return ResetDnsLocked(true); }
             finally { ReleaseCrossProcess(m); }
         }
 
@@ -1083,12 +1083,16 @@ namespace NewWRLDPI
         // arayuz, kapali olsa da, geri yuklenir; yedekte olmayana dokunulmaz; bizim
         // sunucularimizdan olusan statik liste yalnizca yedekte kullanicinin diye
         // isaretliyse geri yazilir (D9), aksi halde DHCP.
-        private static string ResetDnsLocked()
+        // honorUserOurs: elle geri alma ("DNS'i geri al", --reset-dns, dns-doh.ps1 -Reset) ve
+        // Teardown true verir. Otomatik yollar (RecoverIfBroken, Apply'daki ShouldRevertToBackup
+        // dali) false verir: o sunucularin bu agda calismadigini az once gordu; isaretli liste
+        // (orn. v1.2 oncesinden kalan statik 1.1.1.1) geri yazilirsa internet kesik kalir (D7).
+        private static string ResetDnsLocked(bool honorUserOurs)
         {
             var backup = LoadBackup();
             var up = new List<KeyValuePair<string, string>>();
             foreach (var ni in GetConnectedInterfaces()) up.Add(new KeyValuePair<string, string>(ni.Name, ni.Id));
-            var plan = DnsBackup.RestorePlan(backup, up);
+            var plan = DnsBackup.RestorePlan(backup, up, honorUserOurs);
             int restoredStatic = 0;
             foreach (var st in plan)
             {

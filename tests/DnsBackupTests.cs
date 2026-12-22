@@ -28,6 +28,7 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("DnsBackup.Merge (D9): program degistirdiyse eski kullanici girdisi korunur", MergeKeepsUserAcrossRuns);
             TestRunner.Add("DnsBackup (D9): kullanici isareti gidis-donus, eski bicim isaretsiz", UserFlagRoundTrip);
             TestRunner.Add("DnsBackup.RestorePlan (D9): kullanicinin genel DNS'i geri yazilir, 127.x asla", RestorePlanUserDns);
+            TestRunner.Add("DnsBackup.RestorePlan (D9): otomatik kurtarmada isaretli 1.1.1.1 -> DHCP", RestorePlanNoHonor);
             TestRunner.Add("DnsBackup (D11): DoH kayit satirlari gidis-donus", DohRoundTrip);
             TestRunner.Add("DnsBackup.ParseDohLine (D11): bilinmeyen sunucu / bozuk satir reddedilir", DohLineInvalid);
             TestRunner.Add("DnsBackup.DohRestorePlan (D11): onceden kayitli geri yazilir, digerleri silinir", DohPlan);
@@ -191,6 +192,25 @@ namespace NewWRLDPI.Tests
             Assert.NotNull(plan[0].V6, "kullanicinin v6'si statik");
             Assert.Null(plan[1].V4, "127.0.0.1 asla");
             Assert.Null(plan[1].V6, "::1 asla");
+        }
+
+        private static void RestorePlanNoHonor()
+        {
+            var b = new DnsBackupFile();
+            b.Interfaces.Add(new DnsIfaceBackup { Name = "Wi-Fi", Guid = "{A}", V4 = "1.1.1.1,1.0.0.1", V6 = "2606:4700:4700::1111", V4User = true, V6User = true });
+            // Bizim sunuculara benzemeyen kullanici DNS'i otomatik yolda da korunur.
+            b.Interfaces.Add(new DnsIfaceBackup { Name = "Eth", Guid = "{B}", V4 = "192.168.1.1", V6 = "dhcp" });
+            var auto = DnsBackup.RestorePlan(b, Up("Wi-Fi", "{A}", "Eth", "{B}"), false);
+            Assert.Equal(2, auto.Count, "iki adim");
+            Assert.Null(auto[0].V4, "honorUserOurs=false: isaretli 1.1.1.1 -> dhcp");
+            Assert.Null(auto[0].V6, "honorUserOurs=false: isaretli v6 -> dhcp");
+            Assert.NotNull(auto[1].V4, "bizim olmayan statik korunur");
+            Assert.Equal("192.168.1.1", auto[1].V4[0], "yerel DNS");
+            var manual = DnsBackup.RestorePlan(b, Up("Wi-Fi", "{A}", "Eth", "{B}"), true);
+            Assert.NotNull(manual[0].V4, "elle geri alma: isaretli liste yazilir");
+            Assert.Equal("1.1.1.1", manual[0].V4[0], "sira korunur");
+            var def = DnsBackup.RestorePlan(b, Up("Wi-Fi", "{A}", "Eth", "{B}"));
+            Assert.NotNull(def[0].V4, "varsayilan asiri yukleme elle geri alma gibi");
         }
 
         private static void RestorePlanNoBackup()

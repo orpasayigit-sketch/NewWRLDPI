@@ -110,7 +110,10 @@ v1.3.0'dan itibaren program **DNS'i değiştirmeden önce sınar; sınama geçme
   yedeği görür). Program bir arayüzü değiştirdikten sonra yedekteki eski ayar korunur; programın
   yerel çözümleyici adresi (127.0.0.1 / ::1) asla "orijinal ayar" diye kaydedilmez. Kendiniz
   elle yazdığınız genel DNS (ör. 8.8.8.8, 1.1.1.1, 9.9.9.9) ise ilk yedekte olduğu gibi saklanır
-  (`v4_user=1` / `v6_user=1`) ve geri almada yeniden yazılır. Yedek yazılamazsa DNS değiştirilmez. **"DNS'i geri al"** / `--reset-dns` bu
+  (`v4_user=1` / `v6_user=1`) ve elle geri almada ("DNS'i geri al", `--reset-dns`, `dns-doh.ps1 -Reset`)
+  ya da program kapanırken yeniden yazılır. Açılıştaki otomatik kurtarma ise bu sunucuların o ağda
+  çalışmadığını gördüğü için onları yazmaz, DHCP'ye döner (eski sürümden kalan statik 1.1.1.1 yurt
+  ağında interneti yine kesmesin). Yedek yazılamazsa DNS değiştirilmez. **"DNS'i geri al"** / `--reset-dns` bu
   yedeği geri yükler. `%ProgramData%\NewWRLDPI` klasörü yalnızca yöneticilerin yazabileceği
   şekilde korunur; yönetici olmayan bir hesabın bıraktığı ya da değiştirebildiği yedek dosyası
   yok sayılıp silinir (günlükte `Güvenlik: DNS yedeği … yok sayıldı` satırı) ve yedekteki adresler

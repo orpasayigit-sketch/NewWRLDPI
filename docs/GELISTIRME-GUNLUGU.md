@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| D9 (haftalık inceleme düzeltmesi) | Çözüldü | 2026-12-22 | D9: otomatik kurtarmada isaretli genel DNS'i geri yazma |
 | D11 | Çözüldü | 2026-12-21 | D11: geri almada Windows DoH kayitlarini koru |
 | D9 | Çözüldü | 2026-12-20 | D9: elle yazilan genel DNS yedekte korunur ve geri yazilir |
 | U10 | Çözüldü | 2026-12-19 | U10: Tani relay yonlendirmesini sinkhole saymasin |
@@ -29,6 +30,56 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-22 — D9 takibi: otomatik kurtarma işaretli genel DNS'i geri yazmasın (günlük ajan)
+
+**Madde:** D9, HAFTALIK-ANALIZ 2026-12-21'deki "Düzeltme gerekli" hükmü. Kural gereği yeni maddeden
+önce bu yapıldı. Önceki CI (`e95ea60`, D11) **başarılı**.
+
+**Sorun:** v1.2 öncesinden kalan statik 1.1.1.1 ilk yedekte `v4_user=1` ile "kullanıcının" sayılıyor.
+Dış DNS'i kesen ağda `RecoverIfBroken` aynı 1.1.1.1'i geri yazıp yedeği siliyordu. Böylece D7 kısmen geri
+geliyordu.
+
+**Ne değişti**
+- `src/DnsBackup.cs`: `RestorePlan(backup, upIfaces, bool honorUserOurs)` aşırı yüklemesi eklendi.
+  `false` iken bizim sunuculara benzeyen liste, `v4_user`/`v6_user` işaretli olsa da DHCP'ye döner.
+  Eski iki parametreli imza `true` ile çağırır, yani davranış aynı kalır. Bizim sunuculara
+  benzemeyen statik DNS (ör. 192.168.1.1) her iki yolda da geri yazılır.
+- `src/DnsHelper.cs`: `ResetDnsLocked(bool honorUserOurs)` oldu.
+  - `true` verenler: `ResetDns` ("DNS'i geri al", `--reset-dns`, `dns-doh.ps1 -Reset`) ve `Teardown`.
+  - `false` verenler: `RecoverIfBroken` (iki dal) ve `Apply` içindeki `ShouldRevertToBackup` dalı.
+- `tests/DnsBackupTests.cs`: yeni test "otomatik kurtarmada işaretli 1.1.1.1 -> DHCP". `false` → DHCP;
+  `true` ve varsayılan → statik; bizim olmayan statik korunur.
+- `README.md`: DNS yedeği paragrafına otomatik kurtarmanın işaretli listeyi yazmadığı eklendi.
+
+**config.ini:** yeni anahtar yok.
+
+**Derleme:** Yerelde mono `mcs -langversion:5` ile hem uygulama (`src/*.cs`, WinForms/ServiceProcess
+referanslarıyla) hem test çalıştırıcı derlendi. Testler: 248 test, 234 geçti, 8 atlandı.
+6 başarısızlık yalnızca mono'da desteklenmeyen `CertAuthority` sertifika API'si
+(`PlatformNotSupportedException`); önceden de böyleydi ve Windows/CI'da geçer.
+
+**Windows'ta test**
+1. `test.ps1`: tümü geçmeli.
+2. Yönetici PowerShell'de Wi-Fi DNS'ini elle `1.1.1.1` yapın:
+   `netsh interface ip set dns name="Wi-Fi" static 1.1.1.1`. `%ProgramData%\NewWRLDPI\dns-yedek.ini`
+   yoksa programı DNS `Otomatik` ile Başlat'ın. Yedekte `v4_user=1` görünmeli.
+3. Elle geri alma: "DNS'i geri al" → `netsh interface ip show dns` statik 1.1.1.1 göstermeli
+   (D9 davranışı korunuyor).
+4. Otomatik kurtarma (dış DNS'i kesen ağ benzetimi): 2. adımı tekrarlayın. Güvenlik duvarında giden
+   UDP/TCP 53 ve 443'ü 1.1.1.1/1.0.0.1 için engelleyin, programı kapatıp açın. Günlükte "Önceki
+   çalıştırmadan kalan bozuk DNS ayarı geri alındı" yazmalı. `netsh interface ip show dns` **DHCP**
+   göstermeli, ad çözümü çalışmalı. Sonra kuralı kaldırın.
+
+**Riskler:** Otomatik kurtarma, kullanıcının bilerek elle yazdığı 1.1.1.1'i (o ağda çalışmıyorken) DHCP'ye
+çevirir. Bilinçli bir tercih: bu sunucular o anda çözmüyor, ağda başka DNS de yok.
+`Teardown` `true` kullanıyor (analizdeki öneri). DoH sondası düşüp geri alınınca işaretli 1.1.1.1 düz
+DNS olarak yazılır. Bu da D9 öncesi kullanıcının ayarıdır.
+
+**Kalan iş / sıradaki:** EKSIKLER "Önerilen sıra"daki bir sonraki açık madde (U14 / U13 / M15 gibi küçük
+işler; analiz büyük D1+D8 işinin şimdilik eklenmemesini öneriyor).
 
 ---
 
