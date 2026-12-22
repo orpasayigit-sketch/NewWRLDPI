@@ -3,6 +3,63 @@
 Haftalık eksiklik bildirimi görevinin raporu. En yeni hafta en üstte; yalnızca son 8 hafta tutulur.
 Madde ayrıntıları için [EKSIKLER.md](EKSIKLER.md).
 
+## 2026-12-21 haftası
+
+**İncelenen:** `main` `222f8cb` (kod hâlâ v1.4.2; iki haftadır `main`'e kod girmedi) · `gelistirme` `e95ea60` (21 commit önde, `src`+`tests`'te ~3.650 satır)
+
+### Özet
+
+Günlük ajan bu hafta yedi madde çözdü (D12, D13, M13, U12, U10, D9, D11). Yedi gönderimde de CI yeşil, C# 5 dışı sözdizimi yok. Altısı birleştirilebilir. **En önemli bulgu:** D9 çözümü, D7'nin (yurt ağında internetin kesilmesi) güvenlik ağında bir gerileme açıyor. v1.2 ve öncesinden kalan statik 1.1.1.1 ilk yedekte "kullanıcının ayarı" diye işaretleniyor. Dış DNS'i kesen bir ağda otomatik kurtarma, çalışmayan aynı 1.1.1.1'i geri yazıyor. Düzeltmesi küçük, ama birleştirmeden önce yapılmalı. Asıl sorun aynı kaldı: hiçbir düzeltme `main`'e ve kullanıcıya ulaşmadı. Yayımlanmış v1.4.3'teki M12 açığı ikinci haftasına girdi.
+
+### Bu hafta bildirilen eksikler
+
+| ID | Öncelik | Kısa açıklama |
+|---|---|---|
+| U14 | ⚪ Düşük | Arka plan süreci Görev Yöneticisi'nden kapatılınca Roblox hosts bloğu kalıyor. Pencere bunu açılışta, "Otomatik bul"dan, testten ya da Tanı'dan önce temizlemiyor. Tarama 20 adayın hepsinde `roblox:BAGLANAMADI` görüp "hiçbiri geçemedi" diyor. |
+
+`main` bu hafta değişmediği için taze okumada başka kanıtlanabilir yeni eksik çıkmadı. Geçen haftanın maddeleri kodla hâlâ örtüşüyor.
+
+### Ne değişti
+
+- **Kapanan:** yok (`main`'e birleşme olmadı).
+- **Çözümü `gelistirme`'de bekleyenler (yeni):** D12, D13, M13, U12, U10, D11 (birleştirilebilir), D9 (düzeltme gerekli). M14'ün takip notu (`GetLeaf` anahtarı) de `1e79a50`'de kapandı.
+- **Öncelik değişikliği:** yok.
+
+| Hafta | Açık | Kapanan (toplam) | Yeni | `gelistirme`'de bekleyen |
+|---|---|---|---|---|
+| 2026-12-07 | 33 | 10 | 10 | 1 |
+| 2026-12-14 | 40 | 10 | 7 | 7 |
+| **2026-12-21** | **41** | **10** | **1** | **14** |
+
+### gelistirme dalı incelemesi
+
+CI: `1e79a50`'den `e95ea60`'a kadar yedi gönderimin yedisi de başarılı. Günlükte her gün bir kayıt var, "bilinen riskler" bölümleri dürüst.
+
+| Commit | Madde | Hüküm |
+|---|---|---|
+| `1e79a50` | D12 + M14 takibi | **Birleştirilebilir.** `RegisterDoh` önce add, sonra set dener ve `show encryption` ile doğrular. Doğrulanmayan ikincil ya da IPv6 sunucu arayüze yazılmıyor. Hiçbir arayüz yazılamazsa `ModeApplied=System` oluyor ve Teardown dokunmuyor. Birincil ile ikincil aynıysa (8.8.8.8 seçimi) çift kayıt da önlenmiş. `LeafKey` geçen haftanın takip notunu kapatıyor. |
+| `092a8c4` | D13 | **Birleştirilebilir.** Kanıt sondası (`NetworkWorks`) bizim sunucularımızı kanıt saymıyor. `DnsApplyRetry`'de eşzamanlı deneme `Interlocked` ile engelleniyor. Servis durunca hem `Dispose` hem Teardown kuşağı gecikmiş denemeyi durduruyor. |
+| `2a8ecbf` | M13 | **Birleştirilebilir.** Dört bayrak bileşimi gerçek `WinDivertHelperCompileFilter` ile CI'da derleniyor; v1.4.2'deki "hata 87" türü hata bir daha sessizce gelemez. |
+| `777de9e` | U12 | **Birleştirilebilir.** Kök, parmak iziyle depoda doğrulanıyor. Kurulamazsa `_root` sıfırlanıyor (sonraki Başlat yeniden dener) ve hosts yazılmıyor. |
+| `f794996` | U10 | **Birleştirilebilir.** Küçük not: hosts bloğu bayatsa (relay ölü) rapor yine "engel değil" diyor. Bunun düzeltmesi U14'e eklendi. |
+| `f7910e5` | D9 | **Düzeltme gerekli.** `DnsBackup.FromFirstSnapshot`, yedeksiz ilk görüntüdeki statik 1.1.1.1/8.8.8.8'i `v4_user=1` ile saklıyor. `RestorePlan` de bu listeyi **her** geri almada yazıyor. Sorun şu: v1.2 ve öncesi (ve eski `dns-doh.ps1`) her açılışta 1.1.1.1'i statik yazıyordu, yani bu kullanıcıların ilk yedeği "kullanıcının 1.1.1.1'i" olur. Böyle biri dış DNS'i kesen bir yurt ağına girdiğinde `DnsHelper.RecoverIfBroken` "çözmüyor + ağ çalışıyor" görüp `ResetDnsLocked` çağırır. Bu da aynı çalışmayan 1.1.1.1'i geri yazar ve yedeği siler. İnternet bir sonraki açılışa (servis kullanıcısı için yeniden başlatmaya) kadar kesik kalır. `main`'de bu yol DHCP'ye döner. **Beklenen düzeltme:** `DnsBackup.RestorePlan`'a `bool honorUserOurs` parametresi eklensin. `false` iken `RestorableOurs` işaretli listeyi de DHCP'ye çevirsin. `ResetDnsLocked(bool honorUserOurs)` bunu geçirsin. Elle geri alma ("DNS'i geri al", `--reset-dns`, `dns-doh.ps1 -Reset`) ve `Teardown` `true` versin. Otomatik yollar, yani `RecoverIfBroken` ve `Apply` içindeki `ShouldRevertToBackup` dalı, `false` versin: bu yollar o sunucuların bu ağda çalışmadığını az önce gördü. `tests/DnsBackupTests.cs`'e "`honorUserOurs=false` iken `v4_user=1` 1.1.1.1 → DHCP" testi eklensin. |
+| `e95ea60` | D11 | **Birleştirilebilir.** Önceki kayıt yalnızca ilk yedekte okunuyor. Yedekten gelen şablon `IsSafeDohTemplate` ile süzülüyor (boşluk, tırnak ve `|` yok), bu yüzden netsh argümanına başka bir şey giremiyor. Bilgi yoksa davranış eskisi gibi (kayıt siliniyor). |
+
+**Proje sahibi için: `gelistirme`'yi `main`'e birleştirmeden önce Windows'ta denenecekler**
+
+1. `test.ps1`: tüm testler geçmeli (M13'ün WinDivert filtre derleme testi dahil).
+2. Windows 11'de (mümkünse Türkçe) DNS `Otomatik` ile Başlat. Günlükte "kayıt doğrulandı" yazmalı. `netsh dns show encryption server=1.1.1.1` otomatik yükseltmeyi **evet** göstermeli. "DNS'i geri al"dan sonra aynı komut kaydı **silinmemiş**, Windows'un ilk değerine (otomatik yükseltme hayır) dönmüş göstermeli (D12 + D11).
+3. Servis kuruluyken Wi-Fi'yi kapatıp bilgisayarı yeniden başlatın, sonra Wi-Fi'yi açın. Olay Görüntüleyicisi'nde (Uygulama, kaynak NewWRLDPI) "ağ henüz hazır değil gibi" ve ardından ~1 dk içinde DoH'un uygulandığı görülmeli (D13).
+4. `config.ini`'de `ipv6=1` ile `roblox_relay=1` birlikteyken Başlat: motor açılmalı ("Geçersiz filtre (87)" olmamalı), Roblox sitesi açılmalı (M13).
+5. Birleştirmeden önce D9 düzeltmesi gelmiş olmalı. Ardından `main`'den yeni sürüm (v1.5.0) çıkarın: v1.4.3 kullanıcılarındaki M12 açığını kapatmanın tek yolu bu.
+
+### Riskler
+
+- **Yayımlanmış v1.4.3 (M12):** Düzeltme iki haftadır hazır ama yayımlanmadı. Roblox erişimini açan kullanıcıların oturum çerezi risk altında.
+- **Birleşmemiş iş yığını:** 21 commit, 14 madde, ~3.650 satır, hepsi DNS ve sertifika gibi interneti kesebilecek yollarda. Ne kadar beklerse saha testi o kadar zorlaşır. Günlük ajanın bu yığının üstüne büyük iş (D1 + D8) eklememesi önerilir; sıradaki işler küçük tutuldu.
+- **D9 gerilemesi:** Düzeltilmeden birleştirilirse eski sürümden gelen yurt kullanıcısında internet kesilmesi (D7) kısmen geri gelir.
+- **M10:** Discord için proxy tipi güvenlik duvarında hâlâ yol yok.
+
 ## 2026-12-14 haftası
 
 **İncelenen:** `main` `8c8f230` (v1.4.2 kodu; bu hafta `main`'e kod girmedi) · `gelistirme` `5bfe62f` (13 commit önde)
