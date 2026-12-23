@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| U13 | Çözüldü | 2026-12-23 | U13: tarama surerken Tani ve DNS geri almayi kilitle |
 | D9 (haftalık inceleme düzeltmesi) | Çözüldü | 2026-12-22 | D9: otomatik kurtarmada isaretli genel DNS'i geri yazma |
 | D11 | Çözüldü | 2026-12-21 | D11: geri almada Windows DoH kayitlarini koru |
 | D9 | Çözüldü | 2026-12-20 | D9: elle yazilan genel DNS yedekte korunur ve geri yazilir |
@@ -30,6 +31,43 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-23 — U13: tarama sürerken Tanı ve "DNS'i geri al" kilitli (günlük ajan)
+
+**Madde:** U13 (Önerilen sıra 1: U13, D14, M15). Önceki CI (`d9888f0`, D9 takibi) **başarılı**;
+HAFTALIK-ANALIZ'de D9 dışında `gelistirme` için açık düzeltme yok (D9 dün yapıldı).
+
+**Ne değişti** (`src/MainForm.cs`)
+- `SetScanUi`: `_btnDiag` ve `_btnDnsReset` tarama boyunca kapalı; tarama bitince açılır.
+- `RunDiag`: tarama sürerken günlüğe yazıp çıkar. Yeni `_diagRunning` alanı (yalnızca arayüz iş
+  parçacığında): Tanı sürerken "Otomatik bul" da kapalı, `RunScan` ikinci kontrol olarak reddeder.
+  Bitişte üç düğme yeniden açılır.
+- "DNS'i geri al" tıklaması: tarama sürerken günlüğe yazıp çıkar (düğme kilidine ek kontrol).
+- `RunConnTest` bitişi: test sırasında tarama/Tanı başladıysa "Bağlantıyı test et"i yeniden açmaz
+  (eskiden tarama ortasında açılabiliyordu).
+- `README.md`: "Otomatik bul" maddesine kilit notu.
+
+**config.ini:** yeni anahtar yok (hata düzeltmesi).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe, WinForms/ServiceProcess
+referanslarıyla) derlendi, hata yok. `MainForm` test çalıştırıcısında olmadığı için test eklenmedi
+(arayüz kodu; saf mantık yok).
+
+**Windows'ta test**
+1. "Otomatik bul"a basın: "Tanı (rapor)" ve "DNS'i geri al" gri olmalı. Tarama bitince (ya da
+   "Taramayı durdur" sonrası) yeniden etkin olmalı.
+2. "Tanı (rapor)"a basın: Tanı sürerken "Otomatik bul" ve "Bağlantıyı test et" gri olmalı; Tanı
+   bitince açılmalı.
+3. "Bağlantıyı test et"e basıp hemen "Otomatik bul"a basın: test bittiğinde "Bağlantıyı test et"
+   tarama sürerken gri kalmalı.
+
+**Riskler:** düşük; yalnızca düğme durumları. Pencere Tanı sırasında kapanırsa `_diagRunning` sıfırlanmaz
+(pencere zaten gitmiştir). Bağlantı testi sürerken tarama başlatmak hâlâ mümkün (madde kapsamı dışında;
+test trafiği taramanın ilk adayını etkileyebilir).
+
+**Kalan iş / sıradaki:** D14 (servis–GUI arası DNS mutex ACL'i), sonra M15.
 
 ---
 

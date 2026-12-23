@@ -46,6 +46,8 @@ namespace NewWRLDPI
         // Otomatik tarama durumu.
         private bool _scanning;
         private volatile bool _scanCancel;
+        // Tani surerken true (yalnizca arayuz is parcaciginda okunur/yazilir).
+        private bool _diagRunning;
 
         // "Sahte paket yöntemi" listesindeki secenekler (ad <-> deger ayni sirada).
         // Listede olmayan bir bilesim (config.ini / tarama sonucu) "Özel: ..." olarak eklenir.
@@ -229,6 +231,13 @@ namespace NewWRLDPI
             _btnDnsReset.Width = 150;
             _btnDnsReset.Click += (s, e) =>
             {
+                // Tarama DNS'i kendisi ayarlar ve sonuclari ona dayanir; arada geri
+                // almak sonucu bozar (dugme zaten kilitli, bu ikinci kontrol).
+                if (_scanning)
+                {
+                    AppendLog("Tarama sürerken DNS geri alınamaz; önce 'Taramayı durdur'a basın.");
+                    return;
+                }
                 try { AppendLog(DnsHelper.ResetDns()); }
                 catch (Exception ex) { AppendLog("DNS geri alınamadı: " + ex.Message); }
             };
@@ -520,7 +529,8 @@ namespace NewWRLDPI
                     AppendLog("Test bitti: " + ok + "/" + total + " başarılı." + (ok < total
                         ? " Çalışan yöntemi bulmak için 'Otomatik bul'a basın."
                         : ""));
-                    BeginInvoke(new Action(() => { _btnTest.Enabled = true; }));
+                    // Test surerken tarama ya da Tani baslamis olabilir; dugmeyi onlar acar.
+                    BeginInvoke(new Action(() => { _btnTest.Enabled = !_scanning && !_diagRunning; }));
                 }
                 catch { /* pencere test surerken kapandi */ }
             });
@@ -530,8 +540,18 @@ namespace NewWRLDPI
         // Motor kapali olcer: rapor korumasiz hatti gostermeli.
         private void RunDiag()
         {
+            // Tani motor KAPALI olcer; tarama kendi motorunu acik tutar ve Tani
+            // trafigi tarama sonucunu bozar (sonuc config.ini'ye uygulanir).
+            if (_scanning)
+            {
+                AppendLog("Tarama sürerken Tanı çalıştırılamaz; tarama bitince (ya da 'Taramayı durdur' sonrası) yeniden deneyin.");
+                return;
+            }
+            if (_diagRunning) return;
+            _diagRunning = true;
             _btnDiag.Enabled = false;
             _btnTest.Enabled = false;
+            _btnScan.Enabled = false;
             if (_engine != null)
             {
                 AppendLog("Penceredeki motor durduruluyor (tanı korumasız hattı ölçer).");
@@ -556,7 +576,16 @@ namespace NewWRLDPI
                     AppendLog("Bu dosyayı geliştiriciye iletin (LAN/yurt IP'leri içerir; kullanıcı adı içermez).");
                 }
                 catch (Exception ex) { AppendLog("Tanı HATASI: " + ex.Message); }
-                try { BeginInvoke(new Action(() => { _btnDiag.Enabled = true; _btnTest.Enabled = true; })); }
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        _diagRunning = false;
+                        _btnDiag.Enabled = true;
+                        _btnTest.Enabled = true;
+                        _btnScan.Enabled = true;
+                    }));
+                }
                 catch { /* pencere kapandi */ }
             });
         }
@@ -569,6 +598,11 @@ namespace NewWRLDPI
             {
                 _scanCancel = true;
                 AppendLog("Tarama durduruluyor (sıradaki deneme bitince)...");
+                return;
+            }
+            if (_diagRunning)
+            {
+                AppendLog("Tanı sürerken tarama başlatılamaz; Tanı bitince yeniden deneyin.");
                 return;
             }
 
@@ -640,6 +674,9 @@ namespace NewWRLDPI
             _btnBackground.Enabled = !scanning;
             _btnServiceInstall.Enabled = !scanning;
             _btnServiceRemove.Enabled = !scanning;
+            // Tani motor kapali olcmeli; DNS'i geri almak taramanin DNS kararini bozar.
+            _btnDiag.Enabled = !scanning && !_diagRunning;
+            _btnDnsReset.Enabled = !scanning;
             SetStrategyControls(!scanning);
             UpdateStatus(scanning ? "otomatik tarama sürüyor" : "hazır");
         }

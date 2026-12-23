@@ -48,7 +48,8 @@ basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurul
 - **Otomatik bul (strateji taraması)** — Hangi yöntemin işe yaradığı sağlayıcıya ve hatta göre
   değişir. Bu düğme 20 yöntemi **sırayla dener** (her biri için motoru o ayarla başlatıp Discord ve
   Roblox'a gerçek TLS el sıkışması yapar), sonucu tablo olarak yazar, çalışan ilk yöntemi ayarlara
-  uygular ve tabloyu exe yanına `tarama-sonucu.txt` olarak kaydeder.
+  uygular ve tabloyu exe yanına `tarama-sonucu.txt` olarak kaydeder. Tarama sürerken sonucu
+  bozmamak için "Tanı (rapor)" ve "DNS'i geri al" kilitlidir; Tanı sürerken de tarama başlatılamaz.
 - **Bağlantı testi** — Discord/Roblox adreslerine gerçek TLS el sıkışması dener ve çalışan motorun
   (pencere, servis ya da arka plan) o hatta işe yarayıp yaramadığını uygulamayı açmadan gösterir.
 - **QUIC engelleme (UDP 443)** — Discord, Roblox gibi **uygulamalar** önce QUIC dener; QUIC'te
