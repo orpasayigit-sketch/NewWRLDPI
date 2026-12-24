@@ -102,6 +102,7 @@ namespace NewWRLDPI.Tests
             ProtectedStoreTests.Register();
             ScPolicyTests.Register();
             NetshDohTests.Register();
+            DnsLockTests.Register();
 
             int passed = 0, failed = 0, skipped = 0;
             foreach (var t in _tests)

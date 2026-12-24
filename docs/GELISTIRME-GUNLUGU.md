@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| D14 | Çözüldü | 2026-12-24 | D14: DNS kilidini Administrators ve SYSTEM ACL ile olustur |
 | U13 | Çözüldü | 2026-12-23 | U13: tarama surerken Tani ve DNS geri almayi kilitle |
 | D9 (haftalık inceleme düzeltmesi) | Çözüldü | 2026-12-22 | D9: otomatik kurtarmada isaretli genel DNS'i geri yazma |
 | D11 | Çözüldü | 2026-12-21 | D11: geri almada Windows DoH kayitlarini koru |
@@ -31,6 +32,51 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-24 — D14: süreçler arası DNS kilidi açık ACL ile (günlük ajan)
+
+**Madde:** D14 (Önerilen sıra 1: U13 ✓, D14, M15). Önceki CI (`40b808d`, U13) **başarılı**;
+HAFTALIK-ANALIZ'de `gelistirme` için bekleyen başka düzeltme yok (D9 takibi 2026-12-22'de yapıldı).
+
+**Ne değişti** (`src/DnsHelper.cs`)
+- Yeni `BuildCrossProcessSecurity()`: Administrators (S-1-5-32-544) ve SYSTEM (S-1-5-18) için
+  tam denetim `MutexSecurity`.
+- Yeni `OpenOrCreateCrossProcess(name)`: `Global\NewWRLDPI.Dns` mutex'ini
+  `Mutex(bool, string, out bool, MutexSecurity)` ile oluşturur. Nesne eski sürümün servisi
+  tarafından varsayılan DACL ile oluşturulmuşsa (`UnauthorizedAccessException`) yalnızca
+  `Synchronize | Modify`, o da olmazsa `Synchronize` hakkıyla açar (bekleme/bırakma için yeterli).
+- `AcquireCrossProcess(Action<string> log)`: kilit açılamazsa ya da 20 sn'de alınamazsa artık
+  sessiz kalmıyor, günlüğe "Uyarı: süreçler arası DNS kilidi …" yazıyor. Davranış eskisi gibi
+  (yalnızca süreç içi kilitle devam; DNS işlemi engellenmez). `Apply`, `Teardown`,
+  `RecoverIfBroken` kendi `log`'unu geçiriyor; `SetDns` ve `ResetDns` uyarıyı dönüş metnine
+  ekliyor (`WithLockWarning`; GUI günlüğü / komut satırı çıktısı).
+- `tests/DnsLockTests.cs` (yeni, `TestRunner`'a kayıtlı): ACL'de iki tam denetim kuralı;
+  aynı adla ikinci açışın dolu kilidi bekleyip alamadığı. İkisi de yalnızca Windows'ta koşar
+  (Linux/mono'da erken döner).
+
+**config.ini:** yeni anahtar yok (hata düzeltmesi).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile hem uygulama (winexe) hem test çalıştırıcı
+derlendi, hata yok. Mono'da 249 testten 235 geçti, 8 atlandı, 6 başarısız (hepsi daha önce de
+mono'da `PlatformNotSupportedException` veren `CertAuthority` testleri; Windows CI'da koşar).
+
+**Windows'ta test**
+1. `test.ps1`: tüm testler geçmeli (iki yeni `DnsHelper.*CrossProcess*` testi dahil).
+2. "Servis olarak kur" ile servisi kurun (servis mutex'i SYSTEM olarak oluşturur). Servis
+   çalışırken pencereden "DNS'i geri al"a basın: günlükte "süreçler arası DNS kilidi açılamadı"
+   uyarısı **çıkmamalı**.
+3. İsteğe bağlı: Sysinternals `handle -a NewWRLDPI.Dns` ya da Process Explorer ile mutex'in
+   güvenlik sekmesinde Administrators ve SYSTEM tam denetim görünmeli.
+
+**Bilinen riskler / kalan iş**
+- Eski sürümün servisi hâlâ çalışıyorsa nesne onun varsayılan DACL'iyle durur; yeni GUI onu
+  `Synchronize` hakkıyla açmayı dener. Bu da reddedilirse yalnızca uyarı yazılır (eski davranış).
+  Servis yeni sürüme güncellenince düzelir.
+- `InstanceLock` (motor kilidi) bilinçli olarak değiştirilmedi: orada erişim reddi "kilit dolu"
+  anlamına geliyor ve doğru çalışıyor.
+- Sıradaki: **M15** (bölmede FIN/PSH yalnızca son parçada), ardından **U14**.
 
 ---
 

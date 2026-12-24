@@ -14,6 +14,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using Microsoft.Win32;
@@ -358,21 +360,78 @@ namespace NewWRLDPI
         private const string CrossProcessMutex = @"Global\NewWRLDPI.Dns";
         private const int LockTimeoutMs = 20000;
 
-        private static Mutex AcquireCrossProcess()
+        // D14: adli nesne acik ACL ile olusturulur (Administrators + SYSTEM tam denetim).
+        // Varsayilan DACL'de SYSTEM servisinin olusturdugu mutex'i yonetici GUI tam
+        // erisimle acamaz; kilit sessizce devre disi kaliyordu.
+        internal static MutexSecurity BuildCrossProcessSecurity()
+        {
+            var sec = new MutexSecurity();
+            sec.AddAccessRule(new MutexAccessRule(
+                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                MutexRights.FullControl, AccessControlType.Allow));
+            sec.AddAccessRule(new MutexAccessRule(
+                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                MutexRights.FullControl, AccessControlType.Allow));
+            return sec;
+        }
+
+        // Nesneyi olusturur ya da var olani acar. Eski surumun (varsayilan DACL ile)
+        // olusturdugu nesne icin yalnizca bekleme/birakma haklariyla acmayi dener.
+        internal static Mutex OpenOrCreateCrossProcess(string name)
+        {
+            bool createdNew;
+            try
+            {
+                return new Mutex(false, name, out createdNew, BuildCrossProcessSecurity());
+            }
+            catch (UnauthorizedAccessException)
+            {
+                try { return Mutex.OpenExisting(name, MutexRights.Synchronize | MutexRights.Modify); }
+                catch (UnauthorizedAccessException)
+                {
+                    // WaitOne/ReleaseMutex icin SYNCHRONIZE yeterli
+                    return Mutex.OpenExisting(name, MutexRights.Synchronize);
+                }
+            }
+        }
+
+        // log: kilit alinamazsa nedeni yazilir (null olabilir). Kilit alinamazsa
+        // davranis eskisi gibidir: yalnizca surec ici kilitle devam edilir.
+        private static Mutex AcquireCrossProcess(Action<string> log)
         {
             Mutex m = null;
             try
             {
-                m = new Mutex(false, CrossProcessMutex);
-                try { if (!m.WaitOne(LockTimeoutMs)) { m.Dispose(); return null; } }
+                m = OpenOrCreateCrossProcess(CrossProcessMutex);
+                try
+                {
+                    if (!m.WaitOne(LockTimeoutMs))
+                    {
+                        m.Dispose();
+                        if (log != null)
+                            log("Uyarı: süreçler arası DNS kilidi " + (LockTimeoutMs / 1000) +
+                                " sn içinde alınamadı (başka bir NewWRLDPI süreci DNS'i değiştiriyor olabilir); yalnızca süreç içi kilitle devam ediliyor.");
+                        return null;
+                    }
+                }
                 catch (AbandonedMutexException) { /* onceki sahip oldu; kilit bizde */ }
                 return m;
             }
-            catch
+            catch (Exception ex)
             {
                 if (m != null) { try { m.Dispose(); } catch { } }
+                if (log != null)
+                    log("Uyarı: süreçler arası DNS kilidi açılamadı (" + ex.GetType().Name + ": " + ex.Message +
+                        "); yalnızca süreç içi kilitle devam ediliyor.");
                 return null;   // mutex acilamadi: yalnizca surec ici kilitle devam
             }
+        }
+
+        // Donus metni olan girisler (SetDns / ResetDns) icin: kilit uyarisini sonuca ekle.
+        private static string WithLockWarning(string warn, string msg)
+        {
+            if (string.IsNullOrEmpty(warn)) return msg;
+            return msg + Environment.NewLine + warn;
         }
 
         private static void ReleaseCrossProcess(Mutex m)
@@ -511,7 +570,7 @@ namespace NewWRLDPI
                 netOk = NetworkWorks(evBackup);
             }
 
-            Mutex m = AcquireCrossProcess();
+            Mutex m = AcquireCrossProcess(log);
             try
             {
                 lock (_sync)
@@ -579,7 +638,7 @@ namespace NewWRLDPI
         {
             if (log == null) log = delegate { };
             Interlocked.Increment(ref _generation);
-            Mutex m = AcquireCrossProcess();
+            Mutex m = AcquireCrossProcess(log);
             try
             {
                 lock (_sync)
@@ -612,7 +671,7 @@ namespace NewWRLDPI
         public static bool RecoverIfBroken(Action<string> log)
         {
             if (log == null) log = delegate { };
-            Mutex m = AcquireCrossProcess();
+            Mutex m = AcquireCrossProcess(log);
             try
             {
                 lock (_sync)
@@ -912,14 +971,15 @@ namespace NewWRLDPI
             string detail;
             if (!ProbeWindowsStyleDoh(primary, out detail))
                 return "DNS değiştirilmedi: " + primary + " DoH erişilemiyor (" + detail + "). Bu ağ dış DNS'i kesiyor olabilir.";
-            Mutex m = AcquireCrossProcess();
+            string warn = null;
+            Mutex m = AcquireCrossProcess(delegate(string w) { warn = w; });
             try
             {
                 lock (_sync)
                 {
                     if (!BackupIfNeeded("doh_windows"))
-                        return "DNS değiştirilmedi: mevcut DNS ayarı yedeklenemedi (" + BackupPath + ").";
-                    return SetDohWindows(primary, secondary, out changed);
+                        return WithLockWarning(warn, "DNS değiştirilmedi: mevcut DNS ayarı yedeklenemedi (" + BackupPath + ").");
+                    return WithLockWarning(warn, SetDohWindows(primary, secondary, out changed));
                 }
             }
             finally { ReleaseCrossProcess(m); }
@@ -1074,8 +1134,9 @@ namespace NewWRLDPI
         // Geri al: yedek varsa oradaki ayara (statik ya da DHCP), yoksa DHCP'ye.
         public static string ResetDns()
         {
-            Mutex m = AcquireCrossProcess();
-            try { lock (_sync) return ResetDnsLocked(true); }
+            string warn = null;
+            Mutex m = AcquireCrossProcess(delegate(string w) { warn = w; });
+            try { lock (_sync) return WithLockWarning(warn, ResetDnsLocked(true)); }
             finally { ReleaseCrossProcess(m); }
         }
 
