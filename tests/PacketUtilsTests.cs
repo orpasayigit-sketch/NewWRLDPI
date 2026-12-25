@@ -41,6 +41,10 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("Split: IPv4 SNI uzerinden 3 segment", Split_IPv4_Sni);
             TestRunner.Add("Split: pozisyonlar suzulur ve siralanir", Split_FiltersAndSorts);
             TestRunner.Add("Split: IPv6 segmentleri", Split_IPv6);
+            TestRunner.Add("Split: FIN ve PSH yalnizca son parcada (M15)", Split_FinOnlyOnLast);
+            TestRunner.Add("Split: SYN/RST bayrakli paket bolunmez (M15)", Split_SynRstNotSplit);
+            TestRunner.Add("SegmentFlags: son olmayan parcada FIN/PSH temizlenir (M15)", SegmentFlags_ClearsFinPsh);
+            TestRunner.Add("CanSplitFlags: SYN/RST reddedilir (M15)", CanSplitFlags_Basic);
 
             // --- BuildFakeClientHello (WinDivert.dll gerekir) ---
             TestRunner.Add("BuildFake: SNI gecerli gorunumlu adla degisir, TTL ayarlanir", Fake_IPv4);
@@ -306,9 +310,14 @@ namespace NewWRLDPI.Tests
                 {
                     Assert.BytesEqual(pkt, 6, s, 6, 34, tag + "IPv6 alanlari");
                 }
-                // TCP: portlar, ack, bayraklar, pencere, secenekler ayni.
+                // TCP: portlar, ack, veri ofseti, pencere, secenekler ayni. Bayraklar:
+                // son parca orijinal; oncekilerde FIN (0x01) ve PSH (0x08) temiz (M15).
                 Assert.BytesEqual(pkt, p.IpHeaderLen, s, p.IpHeaderLen, 4, tag + "portlar");
-                Assert.BytesEqual(pkt, p.IpHeaderLen + 8, s, p.IpHeaderLen + 8, 8, tag + "TCP alanlari");
+                Assert.BytesEqual(pkt, p.IpHeaderLen + 8, s, p.IpHeaderLen + 8, 5, tag + "TCP ack/ofset");
+                int origFlags = pkt[p.IpHeaderLen + 13];
+                int wantFlags = (i == segs.Count - 1) ? origFlags : (origFlags & ~0x09);
+                Assert.Equal(wantFlags, s[p.IpHeaderLen + 13], tag + "TCP bayraklari");
+                Assert.BytesEqual(pkt, p.IpHeaderLen + 14, s, p.IpHeaderLen + 14, 2, tag + "TCP pencere");
                 Assert.BytesEqual(pkt, p.IpHeaderLen + 20, s, p.IpHeaderLen + 20, p.TcpHeaderLen - 20, tag + "TCP secenekleri");
                 Assert.True(TestPackets.TcpChecksumOk(s, sLen, p.IPv6), tag + "TCP saglama toplami");
 
@@ -361,6 +370,56 @@ namespace NewWRLDPI.Tests
                 int plen = (segs[i].Item1[4] << 8) | segs[i].Item1[5];
                 Assert.Equal(segs[i].Item2 - 40, plen, "segment " + i + ": IPv6 payload length");
             }
+        }
+
+        // M15: FIN+PSH+ACK tasiyan veri paketi bolununce FIN/PSH yalnizca son
+        // parcada kalmali; onceki parcalar yalnizca ACK tasimali.
+        private static void Split_FinOnlyOnLast()
+        {
+            byte[] pkt = TestPackets.IPv4Tcp(TestPackets.Ascii("GET / HTTP/1.1\r\nHost: discord.com\r\n\r\n"), 80, 7000, 0, 0);
+            pkt[20 + 13] = 0x19;                  // FIN+PSH+ACK
+            var p = PacketUtils.Parse(pkt, pkt.Length, false);
+            Assert.True(p.IsValid, "ornek HTTP paketi");
+            var segs = PacketUtils.Split(pkt, pkt.Length, TestPackets.Addr(false), p, new List<int> { 2, 10 });
+            CheckSegments(pkt, p, segs, new int[] { 2, 10 });
+            Assert.Equal(0x10, segs[0].Item1[33], "1. parca yalnizca ACK");
+            Assert.Equal(0x10, segs[1].Item1[33], "2. parca yalnizca ACK");
+            Assert.Equal(0x19, segs[2].Item1[33], "son parca FIN+PSH+ACK");
+        }
+
+        // SYN ya da RST bayrakli paket yerel koda inmeden null donmeli (orijinal gider).
+        private static void Split_SynRstNotSplit()
+        {
+            byte[] flagsList = { 0x02, 0x12, 0x04, 0x14 };
+            foreach (byte f in flagsList)
+            {
+                byte[] pkt = TestPackets.IPv4Tcp(TestPackets.ClientHello(Sni, 0, false), 443, 1000, 0, 0);
+                pkt[20 + 13] = f;
+                var p = PacketUtils.Parse(pkt, pkt.Length, false);
+                Assert.True(p.IsValid, "ornek paket");
+                Assert.Null(PacketUtils.Split(pkt, pkt.Length, TestPackets.Addr(false), p, new List<int> { 1, 5 }),
+                    "bayrak 0x" + f.ToString("X2") + " bolunmemeli");
+            }
+        }
+
+        private static void SegmentFlags_ClearsFinPsh()
+        {
+            Assert.Equal(0x10, PacketUtils.SegmentFlags(0x19, false), "FIN+PSH+ACK, son degil");
+            Assert.Equal(0x19, PacketUtils.SegmentFlags(0x19, true), "FIN+PSH+ACK, son");
+            Assert.Equal(0x10, PacketUtils.SegmentFlags(0x18, false), "PSH+ACK, son degil");
+            Assert.Equal(0x10, PacketUtils.SegmentFlags(0x10, false), "ACK degismez");
+            Assert.Equal(0x30, PacketUtils.SegmentFlags(0x39, false), "URG korunur");
+        }
+
+        private static void CanSplitFlags_Basic()
+        {
+            Assert.True(PacketUtils.CanSplitFlags(0x10), "ACK");
+            Assert.True(PacketUtils.CanSplitFlags(0x18), "PSH+ACK");
+            Assert.True(PacketUtils.CanSplitFlags(0x19), "FIN+PSH+ACK");
+            Assert.False(PacketUtils.CanSplitFlags(0x02), "SYN");
+            Assert.False(PacketUtils.CanSplitFlags(0x12), "SYN+ACK");
+            Assert.False(PacketUtils.CanSplitFlags(0x04), "RST");
+            Assert.False(PacketUtils.CanSplitFlags(0x14), "RST+ACK");
         }
 
         // ---------------------------------------------------------------

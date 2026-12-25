@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M15 | Çözüldü | 2026-12-25 | M15: bolmede FIN ve PSH yalnizca son parcada |
 | D14 | Çözüldü | 2026-12-24 | D14: DNS kilidini Administrators ve SYSTEM ACL ile olustur |
 | U13 | Çözüldü | 2026-12-23 | U13: tarama surerken Tani ve DNS geri almayi kilitle |
 | D9 (haftalık inceleme düzeltmesi) | Çözüldü | 2026-12-22 | D9: otomatik kurtarmada isaretli genel DNS'i geri yazma |
@@ -32,6 +33,47 @@ En yeni kayıt en üsttedir.
 | K1 | Çözüldü | 2026-12-04 | K1: test altyapisi ve PacketUtils testleri |
 | U2 | Çözüldü | 2026-12-03 | U2: servisi Program Files'tan calistir |
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
+
+---
+
+## 2026-12-25 — M15: bölmede FIN/PSH yalnızca son parçada (günlük ajan)
+
+**Madde:** M15 (Önerilen sıra 1: U13 ✓, D14 ✓, M15). Önceki CI (`f52fe04`, D14) **başarılı**;
+HAFTALIK-ANALIZ'de `gelistirme` için bekleyen başka düzeltme yok.
+
+**Ne değişti** (`src/PacketUtils.cs`)
+- `Split`: TCP bayrakları artık her parçaya olduğu gibi kopyalanmıyor. Yeni saf
+  `SegmentFlags(flags, isLast)`: son parça (en yüksek sıra numaralı, yükün sonunu taşıyan)
+  orijinal bayrakları aynen taşır; önceki parçalarda **FIN (0x01)** ve **PSH (0x08)** temizlenir.
+  Bayrak, sağlama toplamı hesaplanmadan önce yazılır. `ReverseFrag` (ters sıralı gönderim)
+  yalnızca listeyi ters çevirdiği için bayrak doğru parçada kalır; `DpiEngine`'e dokunulmadı.
+- Yeni saf `CanSplitFlags(flags)`: **SYN** (veri taşıyan TFO) ya da **RST** bayraklı paket
+  bölünmez, `Split` `null` döner → çağıran paketi değiştirmeden gönderir (mevcut geçirme davranışı).
+- `tests/PacketUtilsTests.cs`: `CheckSegments` artık bayrakları ayrı denetliyor (son parça orijinal,
+  öncekiler `& ~0x09`; eski testlerdeki PSH+ACK paketleri bununla doğrulanıyor). Yeni testler:
+  FIN+PSH+ACK'lı HTTP paketi 3 parçaya bölünür, ilk ikisi yalnızca ACK, sonuncusu 0x19 (WinDivert.dll
+  gerekir; Windows CI'da koşar); SYN/SYN+ACK/RST/RST+ACK bölünmez; `SegmentFlags` ve `CanSplitFlags`
+  saf testleri.
+
+**config.ini:** yeni anahtar yok (hata düzeltmesi; normal ClientHello'da FIN olmadığından
+yalnızca PSH'nin ilk parçalardan kalkması fark eder — işletim sistemlerinin TSO'da yaptığıyla aynı).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi, hata yok.
+Mono'da 253 testten 238 geçti, 9 atlandı (WinDivert.dll), 6 başarısız (öncekiyle aynı, yalnızca
+mono'da desteklenmeyen `CertAuthority` API'si).
+
+**Windows'ta test**
+1. `test.ps1`: tüm testler geçmeli, özellikle "Split: FIN ve PSH yalnizca son parcada (M15)".
+2. `only_handshake=0` ile Başlat; birkaç HTTP (port 80) sitesi ve normal HTTPS siteleri açın,
+   indirme/sayfa sonu kesilmemeli. İsterseniz Wireshark'ta `tcp.flags.fin==1 && tcp.len>0`
+   ile bölünmüş paketlerde FIN'in yalnızca son parçada olduğunu görün.
+3. Varsayılan ayarlarla Discord/hedef siteler eskisi gibi açılmalı (davranış değişmemeli).
+
+**Bilinen riskler:** İlk parçalardan PSH'nin kalkması bazı DPI'ların davranışını teorik olarak
+değiştirebilir (pratikte beklenmez). SYN/RST'li paketler artık bölünmüyor; bunlar zaten nadir.
+
+**Kalan iş / sıradaki:** **U14** (bayat Roblox hosts bloğunu açılışta / taramadan önce temizle),
+ardından **M6**.
 
 ---
 

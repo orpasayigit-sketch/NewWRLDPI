@@ -202,6 +202,13 @@ namespace NewWRLDPI
 
             if (cuts.Count == 0) return null; // bolme yok -> cagiran orijinali gonderir
 
+            // SYN (veri tasiyan TFO) ya da RST bayrakli paket bolunmez (M15): her
+            // parcaya kopyalanan SYN/RST baglantiyi bozar. Cagiran orijinali gonderir.
+            int flagsOff = p.IpHeaderLen + 13;
+            if (flagsOff >= len || flagsOff >= packet.Length) return null;
+            byte origFlags = packet[flagsOff];
+            if (!CanSplitFlags(origFlags)) return null;
+
             int headerLen = p.PayloadOffset;      // IP + TCP basligi
             int start = 0;                         // yuk-ici baslangic
             var boundaries = new List<int>(cuts) { p.PayloadLength };
@@ -226,6 +233,11 @@ namespace NewWRLDPI
                 uint seq = p.Seq + (uint)start;
                 WriteU32(seg, p.IpHeaderLen + 4, seq);
 
+                // FIN ve PSH yalnizca en yuksek sira numarali (son) parcada kalir (M15);
+                // aksi halde alici FIN'i ilk parcanin sonunda gorur, kalan veri kaybolur.
+                // Ters sirali gonderimde (ReverseFrag) de bayrak parcanin kendisinde kalir.
+                seg[flagsOff] = SegmentFlags(origFlags, boundary == p.PayloadLength);
+
                 // Saglama toplamlarini sifirla (yardimci yeniden hesaplar).
                 var segAddr = (byte[])addr.Clone();
                 NativeMethods.WinDivertHelperCalcChecksums(seg, (uint)segLen, segAddr, 0);
@@ -235,6 +247,25 @@ namespace NewWRLDPI
             }
 
             return result;
+        }
+
+        private const byte TcpFin = 0x01;
+        private const byte TcpSyn = 0x02;
+        private const byte TcpRst = 0x04;
+        private const byte TcpPsh = 0x08;
+
+        // Bu bayraklarla paket bolunebilir mi: SYN ya da RST varsa hayir (M15).
+        internal static bool CanSplitFlags(byte flags)
+        {
+            return (flags & (TcpSyn | TcpRst)) == 0;
+        }
+
+        // Bolunmus bir parcanin TCP bayraklari: son parca orijinal bayraklari
+        // aynen tasir; onceki parcalarda FIN ve PSH temizlenir (M15).
+        internal static byte SegmentFlags(byte flags, bool isLast)
+        {
+            if (isLast) return flags;
+            return (byte)(flags & ~(TcpFin | TcpPsh));
         }
 
         // Sahte (decoy) ClientHello uret: gercek paketin kopyasi, ama SNI alan adi
