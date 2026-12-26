@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| U14 | Çözüldü | 2026-12-26 | U14: bayat Roblox hosts blogunu pencere, tarama, test ve Tanida temizle |
 | M15 | Çözüldü | 2026-12-25 | M15: bolmede FIN ve PSH yalnizca son parcada |
 | D14 | Çözüldü | 2026-12-24 | D14: DNS kilidini Administrators ve SYSTEM ACL ile olustur |
 | U13 | Çözüldü | 2026-12-23 | U13: tarama surerken Tani ve DNS geri almayi kilitle |
@@ -35,6 +36,53 @@ En yeni kayıt en üsttedir.
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
 
 ---
+
+## 2026-12-26 — U14: bayat Roblox hosts bloğu temizliği (günlük ajan)
+
+**Madde:** U14 (Önerilen sıra 2; sıra 0-1 bitti). Önceki CI (`70d83c9`, M15) **başarılı**;
+HAFTALIK-ANALIZ'de `gelistirme` için bekleyen başka düzeltme yok (D9 düzeltmesi 12-22'de yapıldı).
+
+**Ne değişti**
+- `src/RobloxRelayHost.cs`: yeni `RecoverStaleHosts(log)`: yalnızca hosts bloğunu kaldırır (kök
+  sertifikaya dokunmaz), kaldırdıysa `true`; hata günlüğe yazılır, yutulur. `RecoverIfBroken` artık
+  bunu çağırıyor (davranışı aynı). Çağıranın tek örnek kilidini tutması gerekir.
+- `src/MainForm.cs`: `Shown` önce (UI iş parçacığında, kilit iş parçacığında tutulup Başlat'la yarışmasın
+  diye) yeni `RecoverStaleRelayHosts()`'u çağırır: pencerede motor yoksa ve `InstanceLock.TryAcquire()`
+  başarılıysa bloğu kaldırır, kilidi bırakır. `RunScan` kilidi aldıktan hemen sonra; `RunConnTest` ve
+  `RunDiag` kilit yoklaması başarılıysa (başka motor yok) bırakmadan önce aynı temizliği yapar. Kilit
+  doluysa (servis/arka plan relay'i çalışıyor olabilir) hosts'a dokunulmaz.
+- `src/NetDiag.cs`, `src/SinkholeDetector.cs`: yeni `Sinkhole.HostsStale`. `Run`, blok uygulanmışsa
+  `IPGlobalProperties.GetActiveTcpListeners()` ile 127.0.0.1/0.0.0.0:443'te dinleyen arar (yeni saf
+  `IsRelayListening`; liste okunamazsa "dinleyen var" sayılır, eski U10 davranışı). Dinleyen yoksa satır
+  "bayat hosts bloğu (relay çalışmıyor)", sinkhole sayılmaz, TCP 443 DoH adresiyle ölçülür; özete
+  `ozet.hosts_bayat` satırı, ağ temizse öneri bayat bloğu gösterir. `ozet.relay` yalnızca canlı relay için.
+- `tests/NetDiagTests.cs`: `IsRelayListening` ve bayat blok özeti/Render testleri. README: Tanı ve
+  Roblox erişimi bölümlerine birer not.
+- Beklenenden sapma: madde `RecoverIfBroken` çağrılmasını öneriyordu; o yol `roblox_relay=0` için kök
+  sertifikayı da kaldırır. Kutu işaretliyken her pencere açılışında kökü silip yeniden kurmamak için
+  pencere/tarama/test/Tanı'da yalnızca hosts temizlenir; kök temizliği eskisi gibi Başlat'ta.
+
+**config.ini:** yeni anahtar yok (hata düzeltmesi).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama ve test derlemesi doğrulandı (hata yok).
+Testler mono'da: 255 testten 240 geçti, 9 atlandı (WinDivert.dll), 6 başarısız — altısı da
+`CertificateRequest` (mono'da `PlatformNotSupportedException`) ve değişiklikten önce de aynı; yeni 2 test geçti.
+
+**Windows'ta test**
+1. `test.ps1`: tüm testler geçmeli.
+2. `roblox_relay=1` ile arka planda başlatın (`Arka planda çalıştır`), Görev Yöneticisi'nden süreci
+   kapatın. `C:\Windows\System32\drivers\etc\hosts`'ta `# NewWRLDPI-Roblox basla` bloğu kalmış olmalı.
+3. Pencereyi açın: günlükte "Önceki çalışmadan kalan Roblox hosts yönlendirmesi temizlendi" yazmalı,
+   blok hosts'tan silinmiş olmalı; `www.roblox.com` tarayıcıda (Başlat'sız) eski davranışına dönmeli.
+4. Bloğu elle geri koyun (2. adımı tekrarlayın, pencere açıkken): "Otomatik bul" artık her adayda
+   `roblox:BAGLANAMADI` vermemeli; "Bağlantıyı test et" ve Tanı da başlamadan aynı satırı yazmalı.
+5. Servis `roblox_relay=1` ile kuruluyken pencereyi açın / Tanı çalıştırın: hosts bloğu **silinmemeli**,
+   Tanı `hosts → yerel relay (engel değil)` demeli. "Bayat hosts bloğu" satırı ancak temizlik
+   yapılamadığında (kilit dolu ama relay ölü, ya da hosts yazılamadı) görünür.
+
+**Riskler / kalan iş:** Windows DNS istemcisi hosts değişikliğini kendisi okur; tarayıcının kendi DNS
+önbelleği birkaç saniye eski 127.0.0.1'i tutabilir. Arka plan sürecinin düzgün kapatılması (U3/D5)
+ayrı madde. Sıradaki: **M6** (port 80'de yalnızca istek paketlerini böl).
 
 ## 2026-12-25 — M15: bölmede FIN/PSH yalnızca son parçada (günlük ajan)
 

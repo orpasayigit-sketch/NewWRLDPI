@@ -157,6 +157,8 @@ Roblox erişimi (`roblox_relay=1`) açıkken hosts dosyası Roblox adlarını `1
 Tanı bunu tanır: `www.roblox.com` satırında `hosts → yerel relay (engel değil)` yazar, DNS
 sinkhole hükmü vermez, TCP 443'ü DoH'tan alınan gerçek adresle ölçer ve özete `ozet.relay`
 satırını ekler.
+Blok duruyor ama `127.0.0.1:443`'te dinleyen yoksa (önceki çalışmadan kalmış, relay çalışmıyor)
+satırda `bayat hosts bloğu (relay çalışmıyor)` yazar ve özete `ozet.hosts_bayat` eklenir.
 
 Sonuca göre:
 
@@ -203,6 +205,10 @@ Roblox'a özel bir yol eklendi — **"Roblox erişimi (deneysel)"** onay kutusu 
   sertifika, anahtar dosyası ve `hosts` kaydı kaldırılır; günlükte "Roblox erişimi kapalı: Yerel kök
   sertifika kaldırıldı" yazar. Aracı durursa yalnızca Roblox açılmaz; internetin geri kalanı
   etkilenmez (güvenli taraf).
+- Arka plan süreci Görev Yöneticisi'nden kapatılırsa `hosts` kaydı kalır. Pencere açılınca ve
+  "Otomatik bul", "Bağlantıyı test et" ya da Tanı başlamadan önce, başka motor (servis / arka plan)
+  çalışmıyorsa bu kalan kayıt temizlenir; günlükte "Önceki çalışmadan kalan Roblox hosts
+  yönlendirmesi temizlendi" yazar. Motor başka yerde çalışıyorsa `hosts`'a dokunulmaz.
 
 Yönetici hakkı gerekir (443 portu + `hosts`); en iyisi **"Servis olarak kur"**. Web sitesi
 büyük olasılıkla açılır; Roblox oyun istemcisi (Player) sertifika sabitliyorsa oyun içi bağlantı

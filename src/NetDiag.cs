@@ -136,6 +136,7 @@ namespace NewWRLDPI
                 case Sinkhole.DiffersFromDoh: return "OK? (DoH'tan farklı, CDN olabilir)";
                 case Sinkhole.NoAnswer: return "YANIT YOK";
                 case Sinkhole.HostsRelay: return "hosts → yerel relay (" + t.SystemIps + ", engel değil)";
+                case Sinkhole.HostsStale: return "bayat hosts bloğu (" + t.SystemIps + ", relay çalışmıyor)";
                 default: return "OK";
             }
         }
@@ -171,6 +172,36 @@ namespace NewWRLDPI
             return true;
         }
 
+        // U14: hosts blogu uygulanmis ama 127.0.0.1:443'te dinleyen yoksa blok bayattir (onceki
+        // calismadan kaldi: surec Gorev Yoneticisi'nden kapatildi, relay coktu). Relay yalnizca
+        // IPAddress.Loopback'e baglanir; 0.0.0.0:443'te dinleyen baska bir program da 127.0.0.1'e
+        // gelen baglantiyi kabul eder, onu da "dinleyen var" sayariz (bayat demek icin kanit yok).
+        public static bool IsRelayListening(IPEndPoint[] listeners, int port)
+        {
+            if (listeners == null) return false;
+            foreach (var ep in listeners)
+            {
+                if (ep == null || ep.Port != port) continue;
+                if (IPAddress.Loopback.Equals(ep.Address) || IPAddress.Any.Equals(ep.Address)) return true;
+            }
+            return false;
+        }
+
+        // Sistemdeki TCP dinleyicileri okunamazsa "dinleyen var" kabul edilir (eski U10 davranisi:
+        // relay hukmu); yanlislikla "bayat" denip kullanici yaniltilmasin.
+        private static bool RelayListeningNow()
+        {
+            try
+            {
+                return IsRelayListening(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners(),
+                                        RobloxRelayPort);
+            }
+            catch { return true; }
+        }
+
+        // RobloxRelayHost.RelayPort ile ayni (NetDiag test derlemesine RobloxRelayHost girmez).
+        public const int RobloxRelayPort = 443;
+
         // TCP 443 sondasinin adresi: once DoH'un ozel olmayan adresi, sonra sistemin. Hedef
         // yerel relay'e yonlendirilmisse sistem adresi (127.0.0.1) relay'in kendisidir; agi
         // olcmez, bu yuzden yalnizca DoH adresi kullanilir (yoksa null: olculmez).
@@ -202,6 +233,7 @@ namespace NewWRLDPI
 
             bool anySink = false, anyRst = false, anyConnFail = false, anyTls = false;
             var relayed = new List<string>();
+            var stale = new List<string>();
             int measured = 0;
             bool allOk = d.Targets.Count > 0;
             string fp = null;
@@ -211,6 +243,7 @@ namespace NewWRLDPI
                 o.Add("ozet." + k + ".dns: " + SinkShort(t));
                 if (IsSink(t.Sinkhole)) { anySink = true; allOk = false; }
                 if (t.Sinkhole == Sinkhole.HostsRelay) relayed.Add(t.Host);
+                if (t.Sinkhole == Sinkhole.HostsStale) stale.Add(t.Host);
                 if (fp == null && !string.IsNullOrEmpty(t.Fingerprint)) fp = t.Fingerprint;
                 // Zaman asiminda sonda hic calismamis olabilir; varsayilan Timeout'u
                 // RST diye yorumlamak yanlis "SNI engeli" hukmu verir.
@@ -259,6 +292,10 @@ namespace NewWRLDPI
             if (relayed.Count > 0)
                 o.Add("ozet.relay: " + string.Join(", ", relayed.ToArray()) +
                     " hosts ile yerel relay'e yönlendiriliyor (roblox_relay); DNS hükmü verilmedi, tcp443 yalnızca DoH adresiyle ölçülür.");
+            if (stale.Count > 0)
+                o.Add("ozet.hosts_bayat: " + string.Join(", ", stale.ToArray()) +
+                    " önceki çalışmadan kalan NewWRLDPI hosts bloğuyla ölü 127.0.0.1'e yönlendiriliyor (relay çalışmıyor); " +
+                    "Roblox bu yüzden açılmaz. Servis/arka plan süreci yoksa pencereyi yeniden açın ya da 'Başlat'a basın, blok temizlenir.");
 
             string advice;
             if (d.Targets.Count == 0 || nothingMeasured)
@@ -274,6 +311,9 @@ namespace NewWRLDPI
                 advice = "Gerçek IP'ye TCP bile kurulamıyor: IP engeli olabilir; parçalama işe yaramaz. Aşama 2 için bu raporu iletin.";
             else if (anyRst || anyTls)
                 advice = "'Otomatik bul' ile çalışan parçalama yöntemini arayın (önce yalnız bölme, sonra sahte paket).";
+            else if (allOk && stale.Count > 0)
+                advice = "Ağ engeli görünmüyor; Roblox'u bozan önceki çalışmadan kalan hosts bloğu (ozet.hosts_bayat). " +
+                    "Pencereyi yeniden açın ya da 'Başlat'a basın; servis kuruluysa servisi yeniden başlatın.";
             else if (allOk)
                 advice = "Engel görünmüyor; uygulamayı tepsiden tamamen kapatıp yeniden açın.";
             else
@@ -762,6 +802,8 @@ namespace NewWRLDPI
 
             // U10: relay'in hosts blogu uygulanmis mi (okunamazsa false: eski davranis).
             bool hostsApplied = HostsFile.IsAppliedDefault();
+            // U14: blok var ama relay dinlemiyorsa bayat; yalnizca blok varken bakilir.
+            bool relayListening = hostsApplied && RelayListeningNow();
 
             var targets = new List<DiagTarget>();
             var evs = new List<ManualResetEvent>();
@@ -777,14 +819,16 @@ namespace NewWRLDPI
                 t.SystemIps = JoinIps(sysIps[host]);
                 t.DohIps = doh == null ? "-" : JoinIps(doh);
                 bool relay = IsRelayRedirect(host, sysIps[host], hostsApplied, HostsFile.DefaultHosts);
-                t.Sinkhole = relay ? Sinkhole.HostsRelay
+                t.Sinkhole = relay ? (relayListening ? Sinkhole.HostsRelay : Sinkhole.HostsStale)
                     : SinkholeDetector.Classify(sysRcode[host], sysIps[host], doh, ctl, other);
 
                 IPAddress ip = PickTcpIp(doh, sysIps[host], relay);
                 if (ip == null && relay)
                 {
                     // Olculmedi (Tcp443Tested=false): ozet "ölçülemedi" der, engel hukmu vermez.
-                    t.Tcp443Detail = "ölçülmedi: hosts yerel relay'e yönlendiriyor, DoH adresi yok";
+                    t.Tcp443Detail = relayListening
+                        ? "ölçülmedi: hosts yerel relay'e yönlendiriyor, DoH adresi yok"
+                        : "ölçülmedi: bayat hosts bloğu (relay çalışmıyor), DoH adresi yok";
                     continue;
                 }
                 if (ip == null) { t.Tcp443 = ConnResult.DnsFail; t.Tcp443Detail = "IP yok"; continue; }

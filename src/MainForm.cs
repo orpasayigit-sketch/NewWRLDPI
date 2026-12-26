@@ -98,10 +98,28 @@ namespace NewWRLDPI
             // Onceki calistirmadan bozuk DNS kaldiysa (orn. surec oldurulmus) duzelt.
             // Pencere gosterildikten sonra: tanitici (handle) olusmadan log yazilirsa
             // InvokeRequired false doner ve TextBox yanlis is parcaciginda olusur.
-            Shown += (s, e) => System.Threading.ThreadPool.QueueUserWorkItem(state =>
+            Shown += (s, e) =>
             {
-                try { DnsHelper.RecoverIfBroken(AppendLog); } catch { }
-            });
+                // U14: once (UI is parcaciginda, kisa dosya islemi) bayat Roblox hosts blogu.
+                // Is parcacigina koyulmaz: kilit orada tutulurken basilan Baslat "zaten calisiyor" derdi.
+                RecoverStaleRelayHosts();
+                System.Threading.ThreadPool.QueueUserWorkItem(state =>
+                {
+                    try { DnsHelper.RecoverIfBroken(AppendLog); } catch { }
+                });
+            };
+        }
+
+        // U14: baska motor yoksa (tek ornek kilidi alinabiliyorsa) onceki calismadan kalan Roblox
+        // hosts blogunu kaldirir. Kilit doluysa (servis / arka plan relay'i calisiyor olabilir) ya
+        // da bu penceredeki motor aciksa hosts'a dokunulmaz.
+        private void RecoverStaleRelayHosts()
+        {
+            if (_engine != null || _relay != null) return;
+            InstanceLock probe = InstanceLock.TryAcquire();
+            if (probe == null) return;
+            try { RobloxRelayHost.RecoverStaleHosts(AppendLog); }
+            finally { probe.Dispose(); }
         }
 
         private void BuildUi()
@@ -505,7 +523,9 @@ namespace NewWRLDPI
                 }
                 else
                 {
-                    probe.Dispose();
+                    // U14: motor yok -> bayat Roblox hosts blogu test sonucunu bozmasin.
+                    try { RobloxRelayHost.RecoverStaleHosts(AppendLog); }
+                    finally { probe.Dispose(); }
                     where = "DİKKAT: motor çalışmıyor; sonuç korumasız hattı gösterir";
                 }
             }
@@ -560,7 +580,13 @@ namespace NewWRLDPI
             string engineState;
             InstanceLock probe = InstanceLock.TryAcquire();
             if (probe == null) engineState = "servis / arka planda çalışıyor (kilit dolu) — rapor ONUN arkasından ölçüldü";
-            else { probe.Dispose(); engineState = "kapalı"; }
+            else
+            {
+                // U14: motor yok -> bayat Roblox hosts blogu Roblox satirlarini bozmasin.
+                try { RobloxRelayHost.RecoverStaleHosts(AppendLog); }
+                finally { probe.Dispose(); }
+                engineState = "kapalı";
+            }
             AppendLog("Tanı başladı (" + engineState + "). ~30 s sürer; Discord/Roblox'u bu sırada açmayın.");
 
             System.Threading.ThreadPool.QueueUserWorkItem(state =>
@@ -624,6 +650,9 @@ namespace NewWRLDPI
                     "Otomatik bul", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            // U14: kilit bizde, baska motor/relay yok -> bayat Roblox hosts blogu www.roblox.com'u
+            // olu 127.0.0.1'e esler ve her adayda roblox:BAGLANAMADI cikar; taramadan once kaldir.
+            RobloxRelayHost.RecoverStaleHosts(AppendLog);
 
             SaveUiToConfig();
             var scanCfg = _cfg;

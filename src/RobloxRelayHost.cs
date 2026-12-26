@@ -96,11 +96,12 @@ namespace NewWRLDPI
             Running = false;
         }
 
-        // Acilista bozuk kalinti temizligi (roblox_relay=0 ile baslarken cagrilir):
-        // relay calismiyorken hosts blogu duruyorsa (onceki calismadan kaldi) Roblox adlari
-        // olu 127.0.0.1'e duser -> blogu kaldir. U11: ozellik kapaliyken yerel kök sertifika
-        // guvenilen koklerde ya da ozel anahtari diskte kalmasin -> kaldir.
-        public static void RecoverIfBroken(Action<string> log)
+        // U14: yalnizca bayat hosts blogunu kaldirir (kök sertifikaya dokunmaz). CAGIRAN tek ornek
+        // kilidini (InstanceLock) tutuyor olmali: kilit doluysa servis/arka plan relay'i calisiyor
+        // olabilir ve blok canlidir. Arka plan sureci Gorev Yoneticisi'nden kapatilinca (temizlik
+        // calismaz) blok kalir; pencere acilisi, tarama, test ve Tani bunu cagirir. Hata yutulur
+        // (hosts okunamaz/yazilamazsa eski davranis); blok kaldirildiysa true.
+        public static bool RecoverStaleHosts(Action<string> log)
         {
             try
             {
@@ -108,9 +109,23 @@ namespace NewWRLDPI
                 {
                     HostsFile.RemoveDefault();
                     if (log != null) log("Önceki çalışmadan kalan Roblox hosts yönlendirmesi temizlendi.");
+                    return true;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                if (log != null) log("Roblox: kalan hosts yönlendirmesi temizlenemedi: " + ex.Message);
+            }
+            return false;
+        }
+
+        // Acilista bozuk kalinti temizligi (roblox_relay=0 ile baslarken cagrilir):
+        // relay calismiyorken hosts blogu duruyorsa (onceki calismadan kaldi) Roblox adlari
+        // olu 127.0.0.1'e duser -> blogu kaldir. U11: ozellik kapaliyken yerel kök sertifika
+        // guvenilen koklerde ya da ozel anahtari diskte kalmasin -> kaldir.
+        public static void RecoverIfBroken(Action<string> log)
+        {
+            RecoverStaleHosts(log);
             try
             {
                 bool leftover = CertAuthority.IsRootInstalled();

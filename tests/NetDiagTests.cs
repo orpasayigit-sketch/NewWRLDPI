@@ -26,6 +26,8 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("NetDiag.IsRelayRedirect: hosts blogu + listedeki ad + loopback (U10)", RelayRedirect);
             TestRunner.Add("NetDiag.PickTcpIp: relay hedefinde 127.0.0.1 secilmez (U10)", PickTcpIp);
             TestRunner.Add("NetDiag.Summarize/Render: hosts relay sinkhole sayilmaz (U10)", SumHostsRelay);
+            TestRunner.Add("NetDiag.IsRelayListening: 127.0.0.1/0.0.0.0:443 dinleyen (U14)", RelayListening);
+            TestRunner.Add("NetDiag.Summarize/Render: bayat hosts blogu ayri bildirilir, sinkhole sayilmaz (U14)", SumHostsStale);
         }
 
         private static void SumUntestedTarget()
@@ -146,6 +148,35 @@ namespace NewWRLDPI.Tests
             string s2 = string.Join("\n", NetDiag.Summarize(d2).ToArray());
             Assert.True(s2.IndexOf("ozet.roblox.tcp443: ölçülemedi") >= 0, "olculemedi: " + s2);
             Assert.True(s2.IndexOf("SNI engeli") < 0 && s2.IndexOf("sinkhole") < 0, "hukum yok: " + s2);
+        }
+
+        private static void RelayListening()
+        {
+            var lo = new IPEndPoint(IPAddress.Loopback, 443);
+            var any = new IPEndPoint(IPAddress.Any, 443);
+            var lan = new IPEndPoint(IPAddress.Parse("192.168.1.5"), 443);
+            var other = new IPEndPoint(IPAddress.Loopback, 8443);
+            Assert.True(NetDiag.IsRelayListening(new IPEndPoint[] { other, lo }, 443), "127.0.0.1:443 -> dinleyen var");
+            Assert.True(NetDiag.IsRelayListening(new IPEndPoint[] { any }, 443), "0.0.0.0:443 127.0.0.1'i de kabul eder");
+            Assert.False(NetDiag.IsRelayListening(new IPEndPoint[] { lan, other }, 443), "yalnizca LAN adresi / baska port");
+            Assert.False(NetDiag.IsRelayListening(new IPEndPoint[0], 443), "dinleyen yok");
+            Assert.False(NetDiag.IsRelayListening(new IPEndPoint[] { null }, 443), "null eleman");
+            Assert.False(NetDiag.IsRelayListening(null, 443), "null dizi");
+        }
+
+        private static void SumHostsStale()
+        {
+            var d = Base();
+            d.Targets.Add(T("discord.com", "162.159.128.233", "162.159.128.233", Sinkhole.None, ConnResult.Ok, null));
+            d.Targets.Add(T("www.roblox.com", "127.0.0.1", "128.116.5.3", Sinkhole.HostsStale, ConnResult.Ok, null));
+            string s = string.Join("\n", NetDiag.Summarize(d).ToArray());
+            Assert.True(s.IndexOf("SINKHOLE") < 0 && s.IndexOf("DNS sinkhole") < 0, "bayat blok sinkhole sayilmaz: " + s);
+            Assert.True(s.IndexOf("ozet.roblox.dns: bayat hosts bloğu (127.0.0.1, relay çalışmıyor)") >= 0, "dns satiri: " + s);
+            Assert.True(s.IndexOf("ozet.hosts_bayat: www.roblox.com") >= 0, "bayat ozet notu: " + s);
+            Assert.True(s.IndexOf("ozet.relay:") < 0, "canli relay denmez: " + s);
+            Assert.True(s.IndexOf("ozet.oneri: Ağ engeli görünmüyor; Roblox'u bozan") >= 0, "oneri bayat bloga isaret eder: " + s);
+            string r = NetDiag.Render(d);
+            Assert.True(r.IndexOf("hedef[www.roblox.com].ip_sistem: 127.0.0.1 → bayat hosts bloğu") >= 0, "render etiketi: " + r);
         }
 
         private static void Guarded()
