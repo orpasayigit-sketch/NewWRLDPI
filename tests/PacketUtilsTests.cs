@@ -27,6 +27,15 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("LooksLikeClientHello: HTTP istegi degil", Looks_Http);
             TestRunner.Add("LooksLikeClientHello: kisa yuk degil", Looks_Short);
 
+            // --- HTTP istegi (M6) ---
+            TestRunner.Add("LooksLikeHttpRequest: GET/POST/HEAD istek satiri (M6)", Http_RequestMethods);
+            TestRunner.Add("LooksLikeHttpRequest: govde / kucuk harf / TLS / kisa yuk degil (M6)", Http_NotRequest);
+            TestRunner.Add("FindHttpHost: Host degerinin ofseti ve uzunlugu (M6)", Http_HostBasic);
+            TestRunner.Add("FindHttpHost: buyuk-kucuk harf, sekme, ilk satir disinda (M6)", Http_HostCaseAndTab);
+            TestRunner.Add("FindHttpHost: Host yoksa / govdedeyse -1 (M6)", Http_HostMissing);
+            TestRunner.Add("FindHttpHost: paket sonunda kesilen deger kirpilir (M6)", Http_HostTruncated);
+            TestRunner.Add("FindHttpHost: rastgele yukte cokmez (M6)", Http_HostGarbageNoThrow);
+
             // --- FindSniPosition ---
             TestRunner.Add("FindSniPosition: alan adinin ilk baytini bulur", Sni_Basic);
             TestRunner.Add("FindSniPosition: session id + GREASE uzantisiyla", Sni_SessionIdAndGrease);
@@ -198,6 +207,116 @@ namespace NewWRLDPI.Tests
             var p = PacketUtils.Parse(pkt, pkt.Length, false);
             Assert.True(p.IsValid, "gecerli olmali");
             Assert.False(PacketUtils.LooksLikeClientHello(pkt, p), "5 baytlik yuk ClientHello sayilmamali");
+        }
+
+        // ---------------------------------------------------------------
+        // HTTP istegi (M6)
+
+        private static ParsedPacket Http(string text, out byte[] pkt)
+        {
+            pkt = TestPackets.IPv4Tcp(TestPackets.Ascii(text), 80, 1, 0, 0);
+            var p = PacketUtils.Parse(pkt, pkt.Length, false);
+            Assert.True(p.IsValid, "ornek HTTP paketi ayristirilamadi");
+            return p;
+        }
+
+        private static void Http_RequestMethods()
+        {
+            string[] reqs = { "GET / HTTP/1.1\r\n", "POST /x HTTP/1.1\r\n", "HEAD / HTTP/1.0\r\n", "OPTIONS * HTTP/1.1\r\n" };
+            foreach (string r in reqs)
+            {
+                byte[] pkt;
+                var p = Http(r, out pkt);
+                Assert.True(PacketUtils.LooksLikeHttpRequest(pkt, p), "istek sayilmali: " + r.Trim());
+            }
+        }
+
+        private static void Http_NotRequest()
+        {
+            string[] bodies = { "{\"a\":1}", "get / HTTP/1.1\r\n", "GETX / HTTP/1.1", "HTTP/1.1 200 OK\r\n", "GET" };
+            foreach (string b in bodies)
+            {
+                byte[] pkt;
+                var p = Http(b, out pkt);
+                Assert.False(PacketUtils.LooksLikeHttpRequest(pkt, p), "istek sayilmamali: " + b);
+            }
+            ParsedPacket h;
+            byte[] hello = V4Hello(out h);
+            Assert.False(PacketUtils.LooksLikeHttpRequest(hello, h), "ClientHello HTTP istegi degil");
+            Assert.False(PacketUtils.LooksLikeHttpRequest(hello, new ParsedPacket()), "gecersiz paket");
+        }
+
+        private static void Http_HostBasic()
+        {
+            byte[] pkt;
+            var p = Http("GET / HTTP/1.1\r\nHost: discord.com\r\nAccept: */*\r\n\r\n", out pkt);
+            int len;
+            int pos = PacketUtils.FindHttpHost(pkt, p, out len);
+            int expected = TestPackets.IndexOf(pkt, TestPackets.Ascii("discord.com"), p.PayloadOffset) - p.PayloadOffset;
+            Assert.Equal(expected, pos, "Host degeri ofseti");
+            Assert.Equal(11, len, "Host degeri uzunlugu");
+        }
+
+        private static void Http_HostCaseAndTab()
+        {
+            byte[] pkt;
+            var p = Http("GET / HTTP/1.1\r\nUser-Agent: x\r\nhOsT:\t  roblox.com:80\r\n\r\n", out pkt);
+            int len;
+            int pos = PacketUtils.FindHttpHost(pkt, p, out len);
+            int expected = TestPackets.IndexOf(pkt, TestPackets.Ascii("roblox.com"), p.PayloadOffset) - p.PayloadOffset;
+            Assert.Equal(expected, pos, "kucuk/buyuk harf + sekme");
+            Assert.Equal(13, len, "port dahil deger");
+        }
+
+        private static void Http_HostMissing()
+        {
+            byte[] pkt;
+            int len;
+            var p = Http("GET / HTTP/1.1\r\nAccept: */*\r\n\r\n", out pkt);
+            Assert.Equal(-1, PacketUtils.FindHttpHost(pkt, p, out len), "Host yok");
+            Assert.Equal(0, len, "uzunluk 0");
+            p = Http("POST / HTTP/1.1\r\nContent-Length: 20\r\n\r\nHost: discord.com\r\n", out pkt);
+            Assert.Equal(-1, PacketUtils.FindHttpHost(pkt, p, out len), "govdedeki Host sayilmaz");
+            p = Http("Host: discord.com\r\n", out pkt);
+            Assert.Equal(-1, PacketUtils.FindHttpHost(pkt, p, out len), "ilk satir baslik degil");
+            p = Http("GET / HTTP/1.1\r\nHost:   \r\n\r\n", out pkt);
+            Assert.Equal(-1, PacketUtils.FindHttpHost(pkt, p, out len), "bos deger");
+            p = Http("GET / HTTP/1.1\r\nHost", out pkt);
+            Assert.Equal(-1, PacketUtils.FindHttpHost(pkt, p, out len), "Host: tamamlanmadan kesik");
+        }
+
+        private static void Http_HostTruncated()
+        {
+            byte[] pkt;
+            var p = Http("GET / HTTP/1.1\r\nHost: disc", out pkt);
+            int len;
+            int pos = PacketUtils.FindHttpHost(pkt, p, out len);
+            Assert.Equal(p.PayloadLength - 4, pos, "kesik deger ofseti");
+            Assert.Equal(4, len, "kesik deger uzunlugu");
+        }
+
+        private static void Http_HostGarbageNoThrow()
+        {
+            var rnd = new Random(6);
+            for (int n = 0; n < 300; n++)
+            {
+                byte[] payload = new byte[1 + rnd.Next(80)];
+                rnd.NextBytes(payload);
+                // Ara sira gercek parca serp: "\nHost:" ve satir sonlari.
+                if (n % 3 == 0 && payload.Length > 8)
+                {
+                    int at = rnd.Next(payload.Length - 6);
+                    byte[] h = TestPackets.Ascii("\nHost:");
+                    Array.Copy(h, 0, payload, at, Math.Min(h.Length, payload.Length - at));
+                }
+                byte[] pkt = TestPackets.IPv4Tcp(payload, 80, 1, 0, 0);
+                var p = PacketUtils.Parse(pkt, pkt.Length, false);
+                int len;
+                int pos = PacketUtils.FindHttpHost(pkt, p, out len);
+                if (pos >= 0)
+                    Assert.True(pos + len <= p.PayloadLength && len > 0, "deger yuk icinde kalmali");
+                PacketUtils.LooksLikeHttpRequest(pkt, p);
+            }
         }
 
         // ---------------------------------------------------------------

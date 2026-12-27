@@ -88,6 +88,12 @@ namespace NewWRLDPI
         // (config.ini: multi_segment=1).
         public bool MultiSegment = false;
 
+        // HTTP (port 80) istegini Host basligi degerinin uzerinden bol (M6): kesimler
+        // alan adinin basina ve ortasina duser (SNI bolmesinin HTTP karsiligi). Host
+        // bulunamazsa ya da kapaliyken eski davranis: SNI'siz pakette sabit pozisyonlar
+        // ('sni' modunda HTTP bolunmez). Yeni: varsayilan KAPALI (config.ini: http_host_split=1).
+        public bool HttpHostSplit = false;
+
         // WinDivert isleyici onceligi (daha yuksek = daha once). 0 = varsayilan.
         public short Priority = 0;
 
@@ -269,7 +275,8 @@ namespace NewWRLDPI
                 + (ReverseFrag ? " ters" : "")
                 + "  sahte=" + fm
                 + (HandleIPv6 ? "  ipv6" : "")
-                + (MultiSegment ? "  coklu-segment" : "");
+                + (MultiSegment ? "  coklu-segment" : "")
+                + (HttpHostSplit ? "  http-host" : "");
         }
     }
 }

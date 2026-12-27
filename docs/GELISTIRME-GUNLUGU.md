@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M6 | Çözüldü (istek tespiti doğrudan; Host bölmesi varsayılan kapalı, `http_host_split=1`) | 2026-12-27 | M6: port 80'de yalnizca HTTP istegini bol, Host'a gore bolme |
 | U14 | Çözüldü | 2026-12-26 | U14: bayat Roblox hosts blogunu pencere, tarama, test ve Tanida temizle |
 | M15 | Çözüldü | 2026-12-25 | M15: bolmede FIN ve PSH yalnizca son parcada |
 | D14 | Çözüldü | 2026-12-24 | D14: DNS kilidini Administrators ve SYSTEM ACL ile olustur |
@@ -36,6 +37,52 @@ En yeni kayıt en üsttedir.
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
 
 ---
+
+## 2026-12-27 — M6: port 80'de yalnızca HTTP istekleri, Host'a göre bölme (günlük ajan)
+
+**Madde:** M6 (Önerilen sıra 3; sıra 0-2 bitti). Önceki CI (`f4c588e`, U14) **başarılı**;
+HAFTALIK-ANALIZ'de `gelistirme` için bekleyen başka düzeltme yok.
+
+**Ne değişti**
+- `src/PacketUtils.cs`: yeni saf `LooksLikeHttpRequest(packet, p)`: yük büyük harf bir HTTP
+  yöntemi + boşlukla (`GET `, `POST `, `HEAD `, `PUT `, `DELETE `, `OPTIONS `, `PATCH `, `CONNECT `,
+  `TRACE `) başlıyor mu. Yeni saf `FindHttpHost(packet, p, out nameLen)`: başlıklar bölümünde
+  (ilk satırdan sonra, boş satıra kadar) büyük/küçük harf duyarsız `Host:` satırını bulur, boşluk/sekme
+  atlar, değerin yük-içi ofsetini ve bu paketteki uzunluğunu verir (CR/LF ya da paket sonunda biter);
+  yoksa -1. Tüm erişimler `packet.Length` ve yük sonuyla sınırlı.
+- `src/DpiEngine.cs` `TrySplitAndSend`: `isHttp80` artık `DstPort == 80 && LooksLikeHttpRequest`.
+  `only_handshake=1` (varsayılan) iken port 80'de istek gövdesi / yükleme verisi / devam segmentleri
+  bölünmez, olduğu gibi gider (hata düzeltmesi, doğrudan). `only_handshake=0` davranışı değişmedi.
+  `HttpHostSplit` açıksa ve istekte Host bulunursa kesimler Host değerinin başı + ortası olur; SNI ve
+  sabit pozisyon aranmaz. Bulunamazsa eski yol (sabit pozisyonlar; `sni` modunda bölme yok).
+- `src/EngineOptions.cs`: yeni `HttpHostSplit` (varsayılan `false`), `Describe()` sonuna `  http-host`.
+  `src/AppConfig.cs`: `http_host_split` okuma/yazma, `ToEngineOptions` aktarımı.
+- Testler: `tests/PacketUtilsTests.cs` 7 yeni (istek tespiti, Host ofseti/uzunluğu, harf/sekme,
+  gövdedeki/ilk satırdaki Host sayılmaz, kesik değer, rastgele yükte çökmeme);
+  `tests/AppConfigTests.cs` 1 yeni (varsayılan, okuma, motora geçiş, gidiş-dönüş). README config tablosu.
+
+**config.ini:** yeni `http_host_split=0` (varsayılan kapalı). Otomatik tarama bu ayarı kullanmaz.
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi, hata yok.
+Mono'da 263 testten 248 geçti, 9 atlandı (WinDivert.dll), 6 başarısız (öncekiyle aynı `CertAuthority`
+/ `PlatformNotSupportedException`); yeni 8 test geçti.
+
+**Windows'ta test**
+1. `test.ps1`: tüm testler geçmeli.
+2. Motoru varsayılan ayarlarla başlatın; `http://` bir siteye (örn. engelli bir HTTP adresi) gidin:
+   eskisi gibi açılmalı. Durdurunca günlükteki "bolunen" sayısı, büyük bir dosyayı HTTP ile yüklerken
+   (ya da indirirken) eskisine göre artmamalı — yalnızca istek paketleri bölünür.
+3. `config.ini`'ye `http_host_split=1` ekleyip yeniden başlatın: günlükteki "Strateji:" satırı
+   `http-host` ile bitmeli; HTTP siteleri açılmalı. Wireshark'ta (`tcp.port==80`) istek paketinin
+   alan adı ortasından iki (Host başı + ortası → üç) segmente bölündüğü görülmeli.
+4. `split_mode=sni` + `http_host_split=1`: HTTP isteği de bölünmeli (önceden bölünmüyordu).
+
+**Riskler / kalan iş:** Küçük harf yöntemle (`get /`) ya da istek satırı ikinci segmentte başlayan
+(ardışık/pipelined isteklerin sonrakiler) istekler artık "istek" sayılmaz ve `only_handshake=1` iken
+bölünmez; HTTP/1.1 istemcileri yöntemi büyük harf yazar. Host bölmesi sahte paket göndermez (sahte
+paket hâlâ yalnızca TLS için). Sıradaki: **M1**, **M2** varsayılanı açmak saha doğrulaması bekliyor
+(proje sahibinin işi); **D1 + D8** `gelistirme` `main`'e birleşmeden başlanmamalı → sonraki kodlanabilir
+iş "Kalan orta" grubundan **M7** (gelen RST/302 süzme).
 
 ## 2026-12-26 — U14: bayat Roblox hosts bloğu temizliği (günlük ajan)
 

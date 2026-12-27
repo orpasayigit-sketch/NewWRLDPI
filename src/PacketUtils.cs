@@ -111,6 +111,75 @@ namespace NewWRLDPI
             return packet[o] == 0x16 && packet[o + 1] == 0x03 && packet[o + 5] == 0x01;
         }
 
+        // HTTP/1.x istek satiri yontemleri (sonlarinda bosluk). M6: port 80'de yalnizca
+        // istegin ilk segmenti (istek satiri + Host basligi) "istek" sayilir; govde,
+        // devam segmentleri ve yukleme verisi degil.
+        private static readonly string[] HttpMethods =
+        {
+            "GET ", "POST ", "HEAD ", "PUT ", "DELETE ", "OPTIONS ", "PATCH ", "CONNECT ", "TRACE "
+        };
+
+        // Yuk bir HTTP istek satiriyla mi basliyor (buyuk harf yontem + bosluk)?
+        public static bool LooksLikeHttpRequest(byte[] packet, ParsedPacket p)
+        {
+            if (packet == null || !p.IsValid) return false;
+            int o = p.PayloadOffset;
+            int avail = Math.Min(p.PayloadLength, packet.Length - o);
+            if (o < 0 || avail < 4) return false;
+            foreach (string m in HttpMethods)
+            {
+                if (avail < m.Length) continue;
+                bool ok = true;
+                for (int i = 0; i < m.Length; i++)
+                {
+                    if (packet[o + i] != (byte)m[i]) { ok = false; break; }
+                }
+                if (ok) return true;
+            }
+            return false;
+        }
+
+        // HTTP isteginin basliklar bolumunde "Host:" degerinin yuk-ici ofsetini bul
+        // (degerin ilk bayti; bosluk/sekme atlanir). Bulunamazsa -1. nameLen: degerin
+        // bu paketteki bayt sayisi (CR/LF ya da paket sonunda biter). Basliklar
+        // bitince ("\r\n\r\n") arama durur; govde icindeki "Host:" sayilmaz.
+        public static int FindHttpHost(byte[] packet, ParsedPacket p, out int nameLen)
+        {
+            nameLen = 0;
+            if (packet == null || !p.IsValid) return -1;
+            int baseOff = p.PayloadOffset;
+            if (baseOff < 0 || baseOff >= packet.Length) return -1;
+            int end = baseOff + p.PayloadLength;
+            if (end > packet.Length) end = packet.Length;
+
+            // Satir basi: yukun basi degil (istek satiri), her "\n" sonrasi.
+            for (int i = baseOff; i < end; i++)
+            {
+                if (packet[i] != (byte)'\n') continue;
+                int line = i + 1;
+                // Bos satir (\r\n ya da \n): basliklar bitti.
+                if (line < end && packet[line] == (byte)'\r') return -1;
+                if (line < end && packet[line] == (byte)'\n') return -1;
+                if (line + 5 > end) return -1;
+                if ((packet[line] | 0x20) == (byte)'h' &&
+                    (packet[line + 1] | 0x20) == (byte)'o' &&
+                    (packet[line + 2] | 0x20) == (byte)'s' &&
+                    (packet[line + 3] | 0x20) == (byte)'t' &&
+                    packet[line + 4] == (byte)':')
+                {
+                    int v = line + 5;
+                    while (v < end && (packet[v] == (byte)' ' || packet[v] == (byte)'\t')) v++;
+                    if (v >= end) return -1;
+                    int e = v;
+                    while (e < end && packet[e] != (byte)'\r' && packet[e] != (byte)'\n') e++;
+                    if (e == v) return -1;
+                    nameLen = e - v;
+                    return v - baseOff;
+                }
+            }
+            return -1;
+        }
+
         // TLS ClientHello icindeki SNI (server_name) uzantisinin yuk-ici ofsetini bul.
         // Bulunamazsa -1 doner. Amac: bolmeyi tam sunucu adinin uzerine denk getirmek.
         public static int FindSniPosition(byte[] packet, ParsedPacket p)

@@ -14,6 +14,7 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("AppConfig.FromLines: dns_mode acik yazilmissa set_dns'i ezer", ExplicitWins);
             TestRunner.Add("AppConfig.FromLines: stub anahtarlari", StubKeys);
             TestRunner.Add("AppConfig.ToLines: dns_mode yazilir, set_dns yazilmaz", ToLines);
+            TestRunner.Add("AppConfig: http_host_split varsayilan kapali, okunur ve motora gecer (M6)", HttpHostSplit);
             TestRunner.Add("AppConfig: gidis-donus", RoundTrip);
             TestRunner.Add("AppConfig: ipv6 / multi_segment okunur, yazilir, motora gecer (M1/M2 geri gelmesin)", Ipv6MultiSegmentRoundTrip);
             TestRunner.Add("AppConfig: roblox_relay okunur/yazilir, varsayilan kapali", RobloxRelayFlag);
@@ -93,6 +94,21 @@ namespace NewWRLDPI.Tests
             Assert.True(all.IndexOf("dns_mode=local_stub") >= 0, "dns_mode satiri");
             Assert.True(all.IndexOf("set_dns=") < 0, "eski set_dns yazilmaz");
             Assert.True(all.IndexOf("stub_fallback=1") >= 0, "stub_fallback satiri");
+        }
+
+        private static void HttpHostSplit()
+        {
+            var c = new AppConfig();
+            Assert.False(c.HttpHostSplit, "varsayilan kapali");
+            Assert.False(c.ToEngineOptions().HttpHostSplit, "motor varsayilani kapali");
+            string all = string.Join("\n", c.ToLines().ToArray());
+            Assert.True(all.IndexOf("http_host_split=0") >= 0, "satir yazilir");
+            var d = AppConfig.FromLines(new string[] { "http_host_split=1" });
+            Assert.True(d.HttpHostSplit, "okunur");
+            var o = d.ToEngineOptions();
+            Assert.True(o.HttpHostSplit, "motora gecer");
+            Assert.True(o.Describe().IndexOf("http-host") >= 0, "Describe notu: " + o.Describe());
+            Assert.True(AppConfig.FromLines(d.ToLines()).HttpHostSplit, "gidis-donus");
         }
 
         private static void RoundTrip()

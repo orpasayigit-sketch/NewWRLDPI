@@ -314,7 +314,9 @@ namespace NewWRLDPI
             if (!parsed.IsValid) return false;
 
             bool isTls443 = parsed.DstPort == 443 && PacketUtils.LooksLikeClientHello(packet, parsed);
-            bool isHttp80 = parsed.DstPort == 80; // HTTP istegi ilk yukte Host satiri tasir
+            // M6: yalnizca istek satiriyla baslayan segment (Host satirini tasiyan ilk yuk)
+            // "istek" sayilir; govde / yukleme verisi only_handshake=1 iken bolunmez.
+            bool isHttp80 = parsed.DstPort == 80 && PacketUtils.LooksLikeHttpRequest(packet, parsed);
 
             // Cok segmentli ClientHello (M2): SNI'si ilk segmentte olmayan akisi isaretle;
             // devam segmentini SNI uzerinden isle. Kapaliysa tablo bosaltilir.
@@ -347,7 +349,21 @@ namespace NewWRLDPI
 
             // Bolme pozisyonlarini belirle.
             var positions = new System.Collections.Generic.List<int>();
-            if (_opt.Mode == SplitMode.SniBased || _opt.Mode == SplitMode.Both)
+            bool hostSplit = false;
+            if (isHttp80 && opt.HttpHostSplit)
+            {
+                // HTTP Host degeri uzerinden (SNI bolmesinin karsiligi): adin basi + ortasi.
+                int hostLen;
+                int host = PacketUtils.FindHttpHost(packet, parsed, out hostLen);
+                if (host > 0)
+                {
+                    positions.Add(host);
+                    if (hostLen >= 2) positions.Add(host + hostLen / 2);
+                    hostSplit = true;
+                }
+            }
+            // Host'a gore kesim belirlendiyse SNI / sabit pozisyon aranmaz.
+            if (!hostSplit && (_opt.Mode == SplitMode.SniBased || _opt.Mode == SplitMode.Both))
             {
                 int sni = PacketUtils.FindSniPosition(packet, parsed);
                 if (sni > 0)
@@ -357,7 +373,7 @@ namespace NewWRLDPI
                     if (sni + 3 < parsed.PayloadLength) positions.Add(sni + 3);
                 }
             }
-            else if (_opt.Mode == SplitMode.SniMid)
+            else if (!hostSplit && _opt.Mode == SplitMode.SniMid)
             {
                 // Ilk bayt + alan adinin ortasi: ad iki segmente yarim yarim duser.
                 int nameLen;
@@ -368,7 +384,7 @@ namespace NewWRLDPI
                     positions.Add(sni + nameLen / 2);
                 }
             }
-            if (positions.Count == 0 && _opt.Mode != SplitMode.SniBased)
+            if (!hostSplit && positions.Count == 0 && _opt.Mode != SplitMode.SniBased)
             {
                 positions.AddRange(_opt.FixedSplitPositions);
             }
