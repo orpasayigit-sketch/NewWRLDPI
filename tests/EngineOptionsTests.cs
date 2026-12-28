@@ -122,6 +122,7 @@ namespace NewWRLDPI.Tests
                 AssertCompiles(o.BuildAutoTtlFilter(), what + " (oto TTL)");
             }
             AssertCompiles(new EngineOptions().BuildQuicFilter(), "QUIC");
+            AssertCompiles(new EngineOptions().BuildInjectedFilter(), "sahte RST suzme (M7)");
         }
 
         private static void Filter_Quic()

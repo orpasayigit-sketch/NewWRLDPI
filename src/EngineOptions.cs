@@ -94,6 +94,13 @@ namespace NewWRLDPI
         // ('sni' modunda HTTP bolunmez). Yeni: varsayilan KAPALI (config.ini: http_host_split=1).
         public bool HttpHostSplit = false;
 
+        // Gelen sahte RST / HTTP 30x suzme (M7): DPI'in sunucu adina enjekte ettigi
+        // (IPv4 kimligi 0..15) RST ve port 80 yonlendirmelerini dusur; gercek sunucu
+        // yaniti gelirse baglanti surer. Yalnizca IPv4. Gercek bir sunucu da kucuk
+        // kimlik kullaniyorsa onun RST'si dusurulur (baglanti zaman asimina kadar bekler).
+        // Yeni: varsayilan KAPALI (config.ini: drop_injected=1).
+        public bool DropInjected = false;
+
         // WinDivert isleyici onceligi (daha yuksek = daha once). 0 = varsayilan.
         public short Priority = 0;
 
@@ -152,6 +159,24 @@ namespace NewWRLDPI
             string portPart = portConds.Count > 0 ? "(" + string.Join(" or ", portConds) + ")" : "tcp";
             string ipPart = HandleIPv6 ? "(ip or ipv6)" : "ip";
             return "inbound and " + ipPart + " and tcp and tcp.Syn and tcp.Ack and " + portPart;
+        }
+
+        // Gelen sahte RST / HTTP 30x icin filtre (M7). PacketUtils.LooksLikeInjectedBlock
+        // ile ayni kosullar; eslesen paket kullanici modunda bir kez daha denetlenir.
+        // Not: ">=" / "<=" ve "not (...)" kullanilmaz (bkz. BuildFilter); aralik
+        // dislamasi De Morgan bicimiyle yazilir. Payload baytlari ondalik: H T T P / 3 0.
+        public string BuildInjectedFilter()
+        {
+            return "inbound and ip and tcp and ip.Id < " + (PacketUtils.MaxInjectedIpId + 1)
+                + " and (tcp.SrcPort == 443 or tcp.SrcPort == 80)"
+                + " and (tcp.Rst or (tcp.SrcPort == 80 and tcp.PayloadLength > 10"
+                + " and tcp.Payload[0] == 72 and tcp.Payload[1] == 84 and tcp.Payload[2] == 84"
+                + " and tcp.Payload[3] == 80 and tcp.Payload[9] == 51 and tcp.Payload[10] == 48))"
+                + " and (ip.SrcAddr < 10.0.0.0 or ip.SrcAddr > 10.255.255.255)"
+                + " and (ip.SrcAddr < 127.0.0.0 or ip.SrcAddr > 127.255.255.255)"
+                + " and (ip.SrcAddr < 169.254.0.0 or ip.SrcAddr > 169.254.255.255)"
+                + " and (ip.SrcAddr < 172.16.0.0 or ip.SrcAddr > 172.31.255.255)"
+                + " and (ip.SrcAddr < 192.168.0.0 or ip.SrcAddr > 192.168.255.255)";
         }
 
         // QUIC dusurme icin filtre (giden UDP 443, IPv4 + IPv6).
@@ -276,7 +301,8 @@ namespace NewWRLDPI
                 + "  sahte=" + fm
                 + (HandleIPv6 ? "  ipv6" : "")
                 + (MultiSegment ? "  coklu-segment" : "")
-                + (HttpHostSplit ? "  http-host" : "");
+                + (HttpHostSplit ? "  http-host" : "")
+                + (DropInjected ? "  rst-suz" : "");
         }
     }
 }

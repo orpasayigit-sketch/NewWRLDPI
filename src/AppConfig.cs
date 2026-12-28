@@ -24,6 +24,7 @@ namespace NewWRLDPI
         public bool MultiSegment = false;  // cok segmentli ClientHello takibi (M2); varsayilan kapali
         public bool AutoTtl = false;       // SYN-ACK'ten otomatik sahte paket TTL'i (M3); varsayilan kapali
         public bool HttpHostSplit = false; // HTTP istegini Host degeri uzerinden bol (M6); varsayilan kapali
+        public bool DropInjected = false;  // gelen sahte RST / HTTP 30x suzme (M7); varsayilan kapali
 
         // DNS: auto = sondaya gore (Win11 DoH -> yerel stub -> dokunma).
         // Eski 'set_dns=0' -> system, 'set_dns=1' -> auto.
@@ -91,6 +92,7 @@ namespace NewWRLDPI
             if (map.TryGetValue("multi_segment", out s)) c.MultiSegment = Flag(s);
             if (map.TryGetValue("auto_ttl", out s)) c.AutoTtl = Flag(s);
             if (map.TryGetValue("http_host_split", out s)) c.HttpHostSplit = Flag(s);
+            if (map.TryGetValue("drop_injected", out s)) c.DropInjected = Flag(s);
 
             // Eski anahtar once, yeni anahtar varsa onu ezer.
             if (map.TryGetValue("set_dns", out s)) c.DnsMode = Flag(s) ? DnsMode.Auto : DnsMode.System;
@@ -120,6 +122,7 @@ namespace NewWRLDPI
                 "multi_segment=" + (MultiSegment ? "1" : "0"),
                 "auto_ttl=" + (AutoTtl ? "1" : "0"),
                 "http_host_split=" + (HttpHostSplit ? "1" : "0"),
+                "drop_injected=" + (DropInjected ? "1" : "0"),
                 "# dns_mode: auto | system | doh_windows | local_stub",
                 "dns_mode=" + DnsPolicy.ModeToString(DnsMode),
                 "dns1=" + DnsPrimary,
@@ -158,6 +161,7 @@ namespace NewWRLDPI
             o.MultiSegment = MultiSegment;
             o.AutoTtl = AutoTtl;
             o.HttpHostSplit = HttpHostSplit;
+            o.DropInjected = DropInjected;
             // Relay acikken motor, relay'in kendi trafigini (loopback + Roblox araligi) bolmesin.
             o.ExcludeRelayTraffic = RobloxRelay;
             if (FakeMethods.HasValue) o.FakeMethods = FakeMethods.Value;

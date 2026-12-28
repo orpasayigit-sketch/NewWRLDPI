@@ -81,6 +81,7 @@ namespace NewWRLDPI.Tests
                 if (string.Equals(a, "--no-skip", StringComparison.OrdinalIgnoreCase)) noSkip = true;
 
             PacketUtilsTests.Register();
+            InjectedBlockTests.Register();
             EngineOptionsTests.Register();
             HelloTrackerTests.Register();
             DnsMessageTests.Register();

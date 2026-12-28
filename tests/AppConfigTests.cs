@@ -15,6 +15,7 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("AppConfig.FromLines: stub anahtarlari", StubKeys);
             TestRunner.Add("AppConfig.ToLines: dns_mode yazilir, set_dns yazilmaz", ToLines);
             TestRunner.Add("AppConfig: http_host_split varsayilan kapali, okunur ve motora gecer (M6)", HttpHostSplit);
+            TestRunner.Add("AppConfig: drop_injected varsayilan kapali, okunur ve motora gecer (M7)", DropInjected);
             TestRunner.Add("AppConfig: gidis-donus", RoundTrip);
             TestRunner.Add("AppConfig: ipv6 / multi_segment okunur, yazilir, motora gecer (M1/M2 geri gelmesin)", Ipv6MultiSegmentRoundTrip);
             TestRunner.Add("AppConfig: roblox_relay okunur/yazilir, varsayilan kapali", RobloxRelayFlag);
@@ -109,6 +110,21 @@ namespace NewWRLDPI.Tests
             Assert.True(o.HttpHostSplit, "motora gecer");
             Assert.True(o.Describe().IndexOf("http-host") >= 0, "Describe notu: " + o.Describe());
             Assert.True(AppConfig.FromLines(d.ToLines()).HttpHostSplit, "gidis-donus");
+        }
+
+        private static void DropInjected()
+        {
+            var c = new AppConfig();
+            Assert.False(c.DropInjected, "varsayilan kapali");
+            Assert.False(c.ToEngineOptions().DropInjected, "motor varsayilani kapali");
+            string all = string.Join("\n", c.ToLines().ToArray());
+            Assert.True(all.IndexOf("drop_injected=0") >= 0, "satir yazilir");
+            var d = AppConfig.FromLines(new string[] { "drop_injected=1" });
+            Assert.True(d.DropInjected, "okunur");
+            var o = d.ToEngineOptions();
+            Assert.True(o.DropInjected, "motora gecer");
+            Assert.True(o.Describe().IndexOf("rst-suz") >= 0, "Describe notu: " + o.Describe());
+            Assert.True(AppConfig.FromLines(d.ToLines()).DropInjected, "gidis-donus");
         }
 
         private static void RoundTrip()

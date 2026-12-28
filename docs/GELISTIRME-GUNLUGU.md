@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M7 | Çözüldü (varsayılan kapalı, `drop_injected=1`) | 2026-12-28 | M7: gelen sahte RST ve HTTP 30x suzme |
 | M6 | Çözüldü (istek tespiti doğrudan; Host bölmesi varsayılan kapalı, `http_host_split=1`) | 2026-12-27 | M6: port 80'de yalnizca HTTP istegini bol, Host'a gore bolme |
 | U14 | Çözüldü | 2026-12-26 | U14: bayat Roblox hosts blogunu pencere, tarama, test ve Tanida temizle |
 | M15 | Çözüldü | 2026-12-25 | M15: bolmede FIN ve PSH yalnizca son parcada |
@@ -37,6 +38,51 @@ En yeni kayıt en üsttedir.
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
 
 ---
+
+## 2026-12-28 — M7: gelen sahte RST / HTTP 30x süzme (günlük ajan)
+
+**Madde:** M7 (Önerilen sıra 6, "kalan orta"nın ilki). Sıra 4 (M1/M2 varsayılanı) saha doğrulaması,
+sıra 5 (D1 + D8) `gelistirme` `main`'e birleşmeden başlanmamalı → atlandı. Önceki CI (`d0ccdd5`, M6)
+**başarılı**; HAFTALIK-ANALIZ'de `gelistirme` için bekleyen düzeltme yok.
+
+**Ne değişti**
+- `src/PacketUtils.cs`: yeni saf `LooksLikeInjectedBlock(packet, len)` ve `IsLocalIPv4(a, b)`, sabit
+  `MaxInjectedIpId = 15`. Koşulların hepsi gerekir: IPv4 + TCP, IP kimliği 0–15, kaynak port 80/443,
+  kaynak yerel/özel değil (0/8, 10/8, 127/8, 169.254/16, 172.16/12, 192.168/16), ve RST bayrağı ya da
+  (yalnızca port 80) yük `HTTP/1.x 30` ile başlıyor. Tüm erişimler IP toplam uzunluğu / `len` ile sınırlı.
+- `src/EngineOptions.cs`: `DropInjected` (varsayılan `false`), `BuildInjectedFilter()` (aynı koşullar
+  WinDivert diliyle; `>=`/`<=`/`not (`/CIDR yok, aralıklar De Morgan biçiminde, yük baytları
+  `tcp.Payload[i]` ondalık), `Describe()` sonuna `  rst-suz`.
+- `src/DpiEngine.cs`: dördüncü isleyici `_rstHandle` + `InjectedLoop`. Filtreye uyan paket kullanıcı
+  modunda bir kez daha `LooksLikeInjectedBlock` ile denetlenir; uyarsa yeniden gönderilmez (düşer),
+  uymazsa / hata olursa değiştirilmeden iletilir. İşleyici açılamazsa yalnızca uyarı (QUIC gibi), motor
+  çalışmaya devam eder. `Stop` kapatır ve "düşürülen / iletilen" sayısını yazar.
+- `src/AppConfig.cs`: `drop_injected` okuma/yazma, `ToEngineOptions` aktarımı. README config tablosu.
+- Testler: yeni `tests/InjectedBlockTests.cs` (10 test: kimlik sınırı, yerel kaynaklar, portlar, 302/301
+  düşer 200/404 geçer, 443'te yük bakılmaz, bozuk/kısa/IPv6/UDP paket, rastgele bayt, filtre metni);
+  `tests/AppConfigTests.cs` 1 yeni; `tests/EngineOptionsTests.cs` WinDivert derleme testine yeni filtre.
+
+**config.ini:** yeni `drop_injected=0` (varsayılan kapalı). Otomatik tarama bu ayarı kullanmaz.
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama (winexe) ve testler derlendi, hata yok.
+Mono'da 274 testten 259 geçti, 9 atlandı (WinDivert.dll), 6 başarısız (öncekiyle aynı `CertAuthority`
+/ `PlatformNotSupportedException`); yeni 11 test geçti. Yeni filtrenin WinDivert'çe derlendiği (özellikle
+`tcp.Payload[i]` ve `ip.Id <` sözdizimi) yalnızca CI / `test.ps1` ile doğrulanır.
+
+**Windows'ta test**
+1. `test.ps1`: tüm testler geçmeli ("tüm bayrak bileşimleri WinDivert ile derlenir" testi yeni filtreyi de
+   derliyor; başarısızsa motor yine açılır ama "Gelen sahte RST süzme başlatılamadı (87)" uyarısı çıkar).
+2. `config.ini`'ye `drop_injected=1` ekleyip Başlat: günlükte "Gelen sahte RST / HTTP 30x süzme aktif"
+   ve "Strateji:" satırı `rst-suz` ile bitmeli. Normal siteler ve Discord açılmalı.
+3. Engelli bir siteye yalnızca bölme kapalıyken (`fake_desync=0`, `split=` ile) bağlanıp sonucu
+   `drop_injected=0` ile karşılaştırın: RST ile anında kopma yerine bağlantı kuruluyor ya da zaman aşımına
+   gidiyorsa DPI RST'si düşürülüyor demektir. Durdurunca günlükte "düşürülen N" sayısına bakın.
+4. Wireshark (`tcp.flags.reset==1 and ip.id < 16`): görülen RST'ler tarayıcıya ulaşmamalı.
+
+**Riskler / kalan iş:** Linux sunucuların bir kısmı DF'li paketlerde IP kimliği 0 kullanır; böyle bir
+sunucunun gerçek RST'si düşer ve bağlantı uygulamanın zaman aşımına kadar asılı kalır (internet kesilmez,
+tek bağlantı yavaş kapanır). IPv6 süzülmez (IPv6'da kimlik alanı yok). DPI kimliği 15'ten büyük seçiyorsa
+etkisiz. HTTP 200 ile gönderilen uyarı sayfaları süzülmez. Sıradaki: kalan orta maddeler (D4, U3, M5, K3).
 
 ## 2026-12-27 — M6: port 80'de yalnızca HTTP istekleri, Host'a göre bölme (günlük ajan)
 

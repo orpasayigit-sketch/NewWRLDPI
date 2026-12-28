@@ -139,6 +139,60 @@ namespace NewWRLDPI
             return false;
         }
 
+        // M7: DPI'in enjekte ettigi paketlerde IPv4 kimlik alani genelde 0..15 olur
+        // (GoodbyeDPI'in "pasif DPI" sezgisi). Gercek sunucularin cogu rastgele ya da
+        // artan kimlik kullanir.
+        public const int MaxInjectedIpId = 15;
+
+        // Gelen IPv4 paketi DPI'in enjekte ettigi sahte bir RST ya da HTTP 30x
+        // yonlendirmesi gibi mi gorunuyor? Kosullarin HEPSI gerekir: IPv4 + TCP, IP
+        // kimligi 0..MaxInjectedIpId, kaynak port 80/443, kaynak adres yerel/ozel degil,
+        // ve RST bayragi ya da (yalnizca port 80'de) "HTTP/1.x 30" ile baslayan yuk.
+        // Ayristirilamayan / kisa / IPv6 pakette false (paket degistirilmeden gecer).
+        public static bool LooksLikeInjectedBlock(byte[] packet, int len)
+        {
+            if (packet == null) return false;
+            if (len > packet.Length) len = packet.Length;
+            if (len < 40) return false;
+            if ((packet[0] >> 4) != 4) return false;
+            int ipHdr = (packet[0] & 0x0F) * 4;
+            if (ipHdr < 20) return false;
+            if (packet[9] != 6) return false;                     // yalnizca TCP
+            int totalLen = ReadU16(packet, 2);
+            if (totalLen > len) totalLen = len;
+            if (ipHdr + 20 > totalLen) return false;
+            if (ReadU16(packet, 4) > MaxInjectedIpId) return false;
+            if (IsLocalIPv4(packet[12], packet[13])) return false;
+
+            int t = ipHdr;
+            int srcPort = ReadU16(packet, t);
+            if (srcPort != 80 && srcPort != 443) return false;
+            if ((packet[t + 13] & 0x04) != 0) return true;       // RST
+            if (srcPort != 80) return false;
+
+            int dataOffset = ((packet[t + 12] >> 4) & 0x0F) * 4;
+            if (dataOffset < 20) return false;
+            int o = t + dataOffset;
+            if (o + 11 > totalLen) return false;
+            // "HTTP/1." + surum basamagi + bosluk + "30"
+            return packet[o] == (byte)'H' && packet[o + 1] == (byte)'T' && packet[o + 2] == (byte)'T'
+                && packet[o + 3] == (byte)'P' && packet[o + 4] == (byte)'/' && packet[o + 5] == (byte)'1'
+                && packet[o + 6] == (byte)'.' && packet[o + 8] == (byte)' '
+                && packet[o + 9] == (byte)'3' && packet[o + 10] == (byte)'0';
+        }
+
+        // Yerel / ozel IPv4 kaynagi (ilk iki bayta gore): 0/8, 10/8, 127/8, 169.254/16,
+        // 172.16/12, 192.168/16. DPI sunucu adresini taklit eder; bunlardan gelen RST
+        // (modem arayuzu, yerel relay vb.) gercektir ve dusurulmez.
+        public static bool IsLocalIPv4(byte a, byte b)
+        {
+            if (a == 0 || a == 10 || a == 127) return true;
+            if (a == 169 && b == 254) return true;
+            if (a == 172 && b >= 16 && b <= 31) return true;
+            if (a == 192 && b == 168) return true;
+            return false;
+        }
+
         // HTTP isteginin basliklar bolumunde "Host:" degerinin yuk-ici ofsetini bul
         // (degerin ilk bayti; bosluk/sekme atlanir). Bulunamazsa -1. nameLen: degerin
         // bu paketteki bayt sayisi (CR/LF ya da paket sonunda biter). Basliklar

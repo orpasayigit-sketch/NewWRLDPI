@@ -20,9 +20,11 @@ namespace NewWRLDPI
         private IntPtr _handle = NativeMethods.INVALID_HANDLE_VALUE;
         private IntPtr _quicHandle = NativeMethods.INVALID_HANDLE_VALUE;
         private IntPtr _ttlHandle = NativeMethods.INVALID_HANDLE_VALUE;
+        private IntPtr _rstHandle = NativeMethods.INVALID_HANDLE_VALUE;
         private Thread _worker;
         private Thread _quicWorker;
         private Thread _ttlWorker;
+        private Thread _rstWorker;
         private volatile bool _running;
         private long _quicDropped;
         private long _faked;
@@ -33,6 +35,9 @@ namespace NewWRLDPI
         private readonly AutoTtlTable _ttlTable = new AutoTtlTable();
         private long _autoTtlUsed;
         private long _autoTtlSkipped;
+        // Gelen sahte RST / HTTP 30x suzme (M7) sayaclari.
+        private long _injectedDropped;
+        private long _injectedPassed;
 
         // Log ve istatistik olaylari (UI icin). Thread-dan cagrilir.
         public event Action<string> Log;
@@ -120,6 +125,26 @@ namespace NewWRLDPI
                 }
             }
 
+            // Gelen sahte RST / HTTP 30x suzme (opsiyonel, M7): dorduncu isleyici.
+            // Acilamazsa yalnizca uyari; bolme ve sahte paket etkilenmez.
+            if (_opt.DropInjected)
+            {
+                string rf = _opt.BuildInjectedFilter();
+                _rstHandle = NativeMethods.WinDivertOpen(rf, WinDivertLayer.Network, _opt.Priority, WinDivertFlags.None);
+                if (_rstHandle == NativeMethods.INVALID_HANDLE_VALUE)
+                {
+                    int rerr = Marshal.GetLastWin32Error();
+                    Emit("UYARI: Gelen sahte RST suzme baslatilamadi (" + rerr + "). TCP bolme yine de calisiyor.");
+                    _rstHandle = NativeMethods.INVALID_HANDLE_VALUE;
+                }
+                else
+                {
+                    Emit("Gelen sahte RST / HTTP 30x suzme aktif (IPv4, IP kimligi 0-" + PacketUtils.MaxInjectedIpId + ").");
+                    _rstWorker = new Thread(InjectedLoop) { IsBackground = true, Name = "NewWRLDPI-Rst" };
+                    _rstWorker.Start();
+                }
+            }
+
             Emit("Motor basladi. Engellenen servislere baglanmayi deneyebilirsiniz.");
         }
 
@@ -145,10 +170,17 @@ namespace NewWRLDPI
                     NativeMethods.WinDivertShutdown(_ttlHandle, WinDivertShutdown.Both);
             }
             catch { }
+            try
+            {
+                if (_rstHandle != NativeMethods.INVALID_HANDLE_VALUE)
+                    NativeMethods.WinDivertShutdown(_rstHandle, WinDivertShutdown.Both);
+            }
+            catch { }
 
             try { if (_worker != null) _worker.Join(2000); } catch { }
             try { if (_quicWorker != null) _quicWorker.Join(2000); } catch { }
             try { if (_ttlWorker != null) _ttlWorker.Join(2000); } catch { }
+            try { if (_rstWorker != null) _rstWorker.Join(2000); } catch { }
 
             try
             {
@@ -177,7 +209,18 @@ namespace NewWRLDPI
                 }
             }
             catch { }
+            try
+            {
+                if (_rstHandle != NativeMethods.INVALID_HANDLE_VALUE)
+                {
+                    NativeMethods.WinDivertClose(_rstHandle);
+                    _rstHandle = NativeMethods.INVALID_HANDLE_VALUE;
+                }
+            }
+            catch { }
             _ttlTable.Clear();
+            if (_opt.DropInjected)
+                Emit("Sahte RST / HTTP 30x: dusurulen " + _injectedDropped + ", denetimden gecip iletilen " + _injectedPassed + ".");
             if (_opt.AutoTtl)
                 Emit("Otomatik TTL: kullanilan " + _autoTtlUsed + ", sunucu yakin diye atlanan " + _autoTtlSkipped + ".");
             Emit("Motor durdu. Islenen: " + _processed + ", bolunen: " + _modified + ", sahte: " + _faked + ", coklu segment: " + _multiSeg + ", QUIC dusurulen: " + _quicDropped);
@@ -285,6 +328,46 @@ namespace NewWRLDPI
                     _ttlTable.Observe(packet, n, NativeMethods.AddrIPv6(addr), Environment.TickCount);
                 }
                 catch { }
+            }
+        }
+
+        // Gelen sahte RST / HTTP 30x dongusu (M7): filtreye uyan paket kullanici modunda
+        // PacketUtils.LooksLikeInjectedBlock ile yeniden denetlenir; uyarsa YENIDEN
+        // GONDERILMEZ (dusurulur), uymazsa ya da denetim hata verirse degistirilmeden iletilir.
+        private void InjectedLoop()
+        {
+            int cap = NativeMethods.WINDIVERT_MTU_MAX;
+            byte[] packet = new byte[cap];
+            byte[] addr = new byte[NativeMethods.WINDIVERT_ADDRESS_SIZE];
+
+            while (_running)
+            {
+                uint readLen;
+                if (!NativeMethods.WinDivertRecv(_rstHandle, packet, (uint)cap, out readLen, addr))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (!_running) break;
+                    if (err == 232) break;   // handle kapaniyor
+                    if (err == 122) continue; // yetersiz tampon
+                    Thread.Sleep(1);
+                    continue;
+                }
+                bool drop = false;
+                try
+                {
+                    int n = (int)Math.Min(readLen, (uint)cap);
+                    drop = PacketUtils.LooksLikeInjectedBlock(packet, n);
+                }
+                catch { drop = false; }
+
+                if (drop)
+                {
+                    _injectedDropped++;
+                    continue;
+                }
+                _injectedPassed++;
+                uint sent;
+                NativeMethods.WinDivertSend(_rstHandle, packet, readLen, out sent, addr);
             }
         }
 
