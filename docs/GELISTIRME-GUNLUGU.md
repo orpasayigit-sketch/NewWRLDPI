@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M7 takibi (haftalık inceleme) | Çözüldü (yalnızca son 3 sn'de istek gönderilen akış) | 2026-12-29 | M7: RST suzmeyi yakin zamanda istek gonderilen akislarla sinirla |
 | M7 | Çözüldü (varsayılan kapalı, `drop_injected=1`) | 2026-12-28 | M7: gelen sahte RST ve HTTP 30x suzme |
 | M6 | Çözüldü (istek tespiti doğrudan; Host bölmesi varsayılan kapalı, `http_host_split=1`) | 2026-12-27 | M6: port 80'de yalnizca HTTP istegini bol, Host'a gore bolme |
 | U14 | Çözüldü | 2026-12-26 | U14: bayat Roblox hosts blogunu pencere, tarama, test ve Tanida temizle |
@@ -38,6 +39,45 @@ En yeni kayıt en üsttedir.
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
 
 ---
+
+## 2026-12-29 — M7 takibi: RST süzmeyi istek penceresiyle sınırla
+
+**Neden:** HAFTALIK-ANALIZ 2026-12-28, `9d64e83` için "takip önerilir" dedi: Linux sunucuları soketi
+olmayan bağlantıya gönderdikleri RST'de IP kimliğini 0 yazar, yani `ip.Id < 16` sezgisi tek başına gerçek
+RST'leri de düşürüp eski keep-alive bağlantılarını saniyelerce asılı bırakıyordu.
+
+**Değişenler**
+- `src/RecentRequests.cs` (yeni): `RecentRequestTable` — kilitli, 4096 kayıtla sınırlı tablo; anahtar
+  IPv4 uzak adres + uzak port + yerel port (`FlowKey`, giden/gelen yönüne göre). `Remember` (giden),
+  `IsRecent` (gelen, `WindowMs = 3000`, TickCount taşmasına dayanıklı; süresi dolan kayıt silinir,
+  dolunca önce budanır, yine doluysa temizlenir).
+- `src/DpiEngine.cs`: RST işleyicisi açılınca `_injectWatch=true`. `TrySplitAndSend` ClientHello (443) ya da
+  HTTP isteği (80) gördüğünde, bölme/sahte paket uygulansın uygulanmasın, akışı tabloya yazar (hata paketi
+  etkilemez). `InjectedLoop` artık imzaya uyan paketi yalnızca `IsRecent` doğruysa düşürür, değilse iletir;
+  bu sayı `_injectedNoRequest` olarak durdurma satırına eklendi. Başlatma günlüğü pencereyi yazıyor.
+- `README.md`: `drop_injected` satırı yeni davranış ve kalan riskle güncellendi.
+- `tests/RecentRequestsTests.cs` (yeni, 4 test), `tests/TestRunner.cs`, `test.ps1` (`RecentRequests.cs` test
+  kaynaklarına eklendi).
+
+**config.ini:** yeni anahtar yok; `drop_injected=0` varsayılanı değişmedi.
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama ve testler derlendi, hata yok. 278 testten 263
+geçti, 9 atlandı (WinDivert.dll), 6 başarısız (öncekiyle aynı `CertAuthority` /
+`PlatformNotSupportedException`); yeni 4 test geçti.
+
+**Windows'ta test**
+1. `test.ps1`: tüm testler geçmeli.
+2. `drop_injected=1` ile Başlat: günlükte "…yalnizca son 3 sn icinde istek gonderilen baglantilar" yazmalı.
+3. Normal gezinme (Cloudflare'li siteler dahil) birkaç dakika: sekmeler asılmamalı. Durdurunca
+   "Sahte RST / HTTP 30x: dusurulen N, … iletilen M (bunlarin K tanesi …)" satırına bakın; K, eski sürümde
+   yanlışlıkla düşürülecek gerçek RST sayısıdır.
+4. Engelli siteyi (`fake_desync=0`) `drop_injected=0/1` ile karşılaştırın: 1 iken anında RST yerine bağlantı
+   kuruluyor ya da zaman aşımına gidiyorsa enjeksiyon hâlâ yakalanıyor demektir (N > 0).
+
+**Bilinen riskler / kalan iş:** Port 80'de yeniden kullanılan keep-alive bağlantısına yeni istek gönderildiği
+anda sunucu RST'lerse o RST de düşer (README'de yazıyor). Yerel adres anahtarda yok (aynı uzak adres+port
+çiftine iki yerel arayüzden aynı yerel portla bağlantı pratikte olmaz). DPI enjeksiyonu 3 sn'den geç gelirse
+düşürülmez (eski davranışa göre daha az agresif, güvenli taraf). IPv6 yine kapsam dışı.
 
 ## 2026-12-28 — M7: gelen sahte RST / HTTP 30x süzme (günlük ajan)
 

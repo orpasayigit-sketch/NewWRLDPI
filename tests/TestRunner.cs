@@ -82,6 +82,7 @@ namespace NewWRLDPI.Tests
 
             PacketUtilsTests.Register();
             InjectedBlockTests.Register();
+            RecentRequestsTests.Register();
             EngineOptionsTests.Register();
             HelloTrackerTests.Register();
             DnsMessageTests.Register();

@@ -38,6 +38,11 @@ namespace NewWRLDPI
         // Gelen sahte RST / HTTP 30x suzme (M7) sayaclari.
         private long _injectedDropped;
         private long _injectedPassed;
+        private long _injectedNoRequest;
+        // M7 takibi: akis -> son ClientHello / HTTP istegi ani (motor dongusu yazar,
+        // RST dongusu okur). Yalnizca bu pencere icindeki supheli paket dusurulur.
+        private readonly RecentRequestTable _recent = new RecentRequestTable();
+        private volatile bool _injectWatch;
 
         // Log ve istatistik olaylari (UI icin). Thread-dan cagrilir.
         public event Action<string> Log;
@@ -139,7 +144,9 @@ namespace NewWRLDPI
                 }
                 else
                 {
-                    Emit("Gelen sahte RST / HTTP 30x suzme aktif (IPv4, IP kimligi 0-" + PacketUtils.MaxInjectedIpId + ").");
+                    Emit("Gelen sahte RST / HTTP 30x suzme aktif (IPv4, IP kimligi 0-" + PacketUtils.MaxInjectedIpId
+                        + ", yalnizca son " + (RecentRequestTable.WindowMs / 1000) + " sn icinde istek gonderilen baglantilar).");
+                    _injectWatch = true;
                     _rstWorker = new Thread(InjectedLoop) { IsBackground = true, Name = "NewWRLDPI-Rst" };
                     _rstWorker.Start();
                 }
@@ -219,8 +226,11 @@ namespace NewWRLDPI
             }
             catch { }
             _ttlTable.Clear();
+            _injectWatch = false;
+            _recent.Clear();
             if (_opt.DropInjected)
-                Emit("Sahte RST / HTTP 30x: dusurulen " + _injectedDropped + ", denetimden gecip iletilen " + _injectedPassed + ".");
+                Emit("Sahte RST / HTTP 30x: dusurulen " + _injectedDropped + ", denetimden gecip iletilen " + _injectedPassed
+                    + " (bunlarin " + _injectedNoRequest + " tanesi imzaya uyup yakin zamanda istek gonderilmemis baglantidan).");
             if (_opt.AutoTtl)
                 Emit("Otomatik TTL: kullanilan " + _autoTtlUsed + ", sunucu yakin diye atlanan " + _autoTtlSkipped + ".");
             Emit("Motor durdu. Islenen: " + _processed + ", bolunen: " + _modified + ", sahte: " + _faked + ", coklu segment: " + _multiSeg + ", QUIC dusurulen: " + _quicDropped);
@@ -356,7 +366,14 @@ namespace NewWRLDPI
                 try
                 {
                     int n = (int)Math.Min(readLen, (uint)cap);
-                    drop = PacketUtils.LooksLikeInjectedBlock(packet, n);
+                    if (PacketUtils.LooksLikeInjectedBlock(packet, n))
+                    {
+                        // Yalnizca motorun son birkac saniyede ClientHello / HTTP istegi
+                        // gonderdigi akis: sonradan gelen gercek RST'lere (Linux
+                        // sunucularinda kimlik 0) dokunulmaz.
+                        drop = _recent.IsRecent(packet, n, Environment.TickCount);
+                        if (!drop) _injectedNoRequest++;
+                    }
                 }
                 catch { drop = false; }
 
@@ -400,6 +417,13 @@ namespace NewWRLDPI
             // M6: yalnizca istek satiriyla baslayan segment (Host satirini tasiyan ilk yuk)
             // "istek" sayilir; govde / yukleme verisi only_handshake=1 iken bolunmez.
             bool isHttp80 = parsed.DstPort == 80 && PacketUtils.LooksLikeHttpRequest(packet, parsed);
+
+            // M7 takibi: RST suzme aciksa istegin gonderildigi ani akis tablosuna yaz
+            // (bolme / sahte paket uygulansin ya da uygulanmasin). Hata paketi etkilemez.
+            if (_injectWatch && (isTls443 || isHttp80))
+            {
+                try { _recent.Remember(packet, len, Environment.TickCount); } catch { }
+            }
 
             // Cok segmentli ClientHello (M2): SNI'si ilk segmentte olmayan akisi isaretle;
             // devam segmentini SNI uzerinden isle. Kapaliysa tablo bosaltilir.
