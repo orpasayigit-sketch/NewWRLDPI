@@ -3,6 +3,65 @@
 Haftalık eksiklik bildirimi görevinin raporu. En yeni hafta en üstte; yalnızca son 8 hafta tutulur.
 Madde ayrıntıları için [EKSIKLER.md](EKSIKLER.md).
 
+## 2026-12-28 haftası
+
+**İncelenen:** `main` `6fda841` (kod hâlâ v1.4.2; üç haftadır `main`'e yalnızca bu rapor girdi) · `gelistirme` `9d64e83` (29 commit önde, `src`+`tests`'te ~4.700 satır)
+
+### Özet
+
+Günlük ajan bu hafta yedi iş bitirdi: D9 düzeltmesi, U13, D14, M15, U14, M6 ve M7. Yedi gönderimde de CI yeşil, C# 5 dışı sözdizimi yok. Geçen haftanın tek engeli olan D9 gerilemesi giderildi. **En önemli bulgu:** `gelistirme` dalında artık birleştirmeyi bekleten bir hata kalmadı, ama dal `main`'den 29 commit ve ~4.700 satır önde ve hiçbiri kullanıcıya ulaşmadı. Yayımlanmış v1.4.3'teki M12 açığı (Roblox oturum çerezi) üçüncü haftasında. Birleştirip v1.5.0 çıkarmak, listedeki her yeni maddeden daha değerli.
+
+### Bu hafta bildirilen eksikler
+
+| ID | Öncelik | Kısa açıklama |
+|---|---|---|
+| U15 | ⚪ Düşük | "DNS'i geri al" ve "Servis olarak kur/kaldır" arayüz iş parçacığında çalışıyor. Kilit beklemesi ve `netsh`/`sc` dizileri pencereyi 20–50 sn dondurabiliyor. Kullanıcı "Yanıt vermiyor" penceresini kapatırsa DNS geri alma yarıda kalıyor. |
+| U16 | ⚪ Düşük | `SaveUiToConfig`, `fake_method` / `reverse_frag` / `split_mode` değerlerini her kayıtta yazıyor. Bu yüzden "yoksa profil varsayılanı" tasarımı işlemiyor: sonraki sürümdeki profil düzeltmeleri, pencereyi bir kez açmış kullanıcıya ulaşmıyor. |
+
+`main` değişmediği için taze okumada başka kanıtlanabilir eksik çıkmadı.
+
+### Ne değişti
+
+- **Kapanan:** yok (`main`'e kod birleşmedi).
+- **Çözümü `gelistirme`'de bekleyenler (yeni):** U13, D14, M15, U14, M6, M7. D9 artık birleştirilebilir.
+- **Öncelik değişikliği:** yok.
+
+| Hafta | Açık | Kapanan (toplam) | Yeni | `gelistirme`'de bekleyen |
+|---|---|---|---|---|
+| 2026-12-07 | 33 | 10 | 10 | 1 |
+| 2026-12-14 | 40 | 10 | 7 | 7 |
+| 2026-12-21 | 41 | 10 | 1 | 14 |
+| **2026-12-28** | **43** | **10** | **2** | **20** |
+
+### gelistirme dalı incelemesi
+
+CI: `d9888f0`'dan `9d64e83`'e kadar yedi gönderimin yedisi de başarılı. Yeni WinDivert filtresi (M7) de CI'da `WinDivertHelperCompileFilter` ile derleniyor. Günlükte her gün bir kayıt var.
+
+| Commit | Madde | Hüküm |
+|---|---|---|
+| `d9888f0` | D9 düzeltmesi | **Birleştirilebilir.** Geçen haftaki öneri birebir uygulanmış. `RestorePlan(…, honorUserOurs)` var. `RecoverIfBroken` ve `Apply`'daki geri dönüş dalı `false` veriyor, yani işaretli 1.1.1.1 DHCP'ye dönüyor. "DNS'i geri al", `--reset-dns` ve Teardown `true` veriyor. Test üç durumu da sınıyor. |
+| `40b808d` | U13 | **Birleştirilebilir.** Tarama sürerken Tanı ve "DNS'i geri al" kilitli. `_diagRunning` sayesinde Tanı ile tarama birbirini dışlıyor. |
+| `f52fe04` | D14 | **Birleştirilebilir.** Mutex Administrators + SYSTEM ACL'iyle oluşturuluyor. Eski ACL'li nesne de en az `Synchronize` hakkıyla açılıyor. Kilit alınamazsa artık günlüğe uyarı düşüyor. |
+| `70d83c9` | M15 | **Birleştirilebilir.** FIN ve PSH yalnızca en yüksek sıra numaralı parçada kalıyor (ters sırada da). SYN/RST bayraklı paket hiç bölünmüyor. |
+| `f4c588e` | U14 | **Birleştirilebilir.** Bayat hosts bloğu yalnızca tek örnek kilidi alınabildiğinde temizleniyor, yani çalışan servisin bloğuna dokunulmuyor. Tanı, 127.0.0.1:443'te dinleyen yoksa "bayat blok" diyor; geçen haftaki U10 notu da böylece kapandı. |
+| `d0ccdd5` | M6 | **Birleştirilebilir.** `only_handshake=1` iken port 80'de yalnızca istek satırıyla başlayan segment bölünüyor; gövde ve yükleme olduğu gibi gidiyor. `FindHttpHost` başlık bloğunun sonunda duruyor, sınırlar `PayloadLength` ve `packet.Length` ile kırpılmış. Host'a göre bölme varsayılan olarak kapalı. |
+| `9d64e83` | M7 | **Birleştirilebilir (`drop_injected=0` varsayılanı korunduğu sürece); takip önerilir.** Kod sınır denetimli, açılamazsa motor yine çalışıyor. **Sorun:** Linux çekirdeği, soketi olmayan bağlantılara (sunucu kapattıktan sonra gelen veri, kapalı port) gönderdiği RST'lerde IP kimliğini **0** yazar. Cloudflare, nginx ve çoğu web sunucusu Linux'tur. Yani `ip.Id < 16` sezgisi gerçek RST'leri de yakalar. Seçenek açıkken tarayıcının yeniden kullandığı eski bir keep-alive bağlantısı RST almaz, saniyelerce asılı kalır. README bunu "küçük kimlik kullanan gerçek bir sunucu" diye nadir bir durum gibi anlatıyor. **Önerilen takip:** `DpiEngine` her akış için ClientHello/HTTP isteği gönderdiği anı kısa ömürlü bir tabloda tutsun (`AutoTtlTable` gibi kilitli ve boyut sınırlı; anahtar yerel/uzak adres + port). `InjectedLoop` yalnızca bu tablodaki akışa son ~3 sn içinde gelen RST/30x'i düşürsün, gerisini iletsin. Bu, enjeksiyonun gerçekleştiği pencereyi kapsar, sonradan gelen gerçek RST'lere dokunmaz. README satırı da "Linux sunucularının RST'leri genelde kimlik 0 taşır" diye düzeltilsin. Takip gelene kadar bu seçeneği kimseye önermeyin. |
+
+**Proje sahibi için: `gelistirme`'yi `main`'e birleştirmeden önce Windows'ta denenecekler**
+
+1. `test.ps1`: tüm testler geçmeli. Yeni filtre derleme testleri (M13, M7) de buna dahil.
+2. Elle `8.8.8.8` yazılmış bir arayüzle DNS `Otomatik` → Başlat → Durdur → "DNS'i geri al". Arayüz yine `8.8.8.8` göstermeli, DHCP'ye düşmemeli (D9). Ayrıca `netsh dns show encryption server=1.1.1.1` Windows'un ilk değerini göstermeli (D11/D12).
+3. Servis kuruluyken pencerede "DNS'i geri al". Günlükte "süreçler arası DNS kilidi açılamadı" uyarısı **çıkmamalı** (D14).
+4. `roblox_relay=1` ile "Arka planda çalıştır", süreci Görev Yöneticisi'nden sonlandırın, pencereyi açın. Günlükte "kalan Roblox hosts yönlendirmesi temizlendi" yazmalı ve `www.roblox.com` açılmalı. "Otomatik bul" artık her satırda `roblox:BAGLANAMADI` vermemeli (U14).
+5. Varsayılan ayarlarla (yeni seçenekler kapalı) normal gezinme ve port 80'de büyük bir yükleme v1.4.2 ile aynı çalışmalı (M6/M15). Sonra `main`'den v1.5.0 çıkarın; M12'yi v1.4.3 kullanıcılarında kapatmanın tek yolu bu.
+
+### Riskler
+
+- **Yayımlanmış v1.4.3 (M12):** Üçüncü hafta. Roblox erişimini açan kullanıcıların oturum çerezi, yoldaki geçerli herhangi bir sertifikayla okunabilir durumda.
+- **Birleşmemiş iş yığını:** 29 commit, 20 madde, ~4.700 satır; DNS, sertifika ve artık gelen paket yolu da (M7) içinde. Her hafta ~1.000 satır ekleniyor. Birleştirme ne kadar gecikirse bir sorunun hangi commit'ten geldiğini bulmak o kadar zorlaşır. Bu yüzden "Önerilen sıra" yalnızca küçük işlerle sınırlandı.
+- **M7 açılırsa:** Yukarıdaki takip gelmeden `drop_injected=1` önerilirse, Linux sunuculu sitelerde rastgele asılmalar görülür. Kullanıcı bunu "program interneti yavaşlatıyor" diye algılar.
+- **M10:** Discord için proxy tipi güvenlik duvarında hâlâ yol yok.
+
 ## 2026-12-21 haftası
 
 **İncelenen:** `main` `222f8cb` (kod hâlâ v1.4.2; iki haftadır `main`'e kod girmedi) · `gelistirme` `e95ea60` (21 commit önde, `src`+`tests`'te ~3.650 satır)
