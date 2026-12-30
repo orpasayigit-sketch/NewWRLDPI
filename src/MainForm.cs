@@ -48,6 +48,9 @@ namespace NewWRLDPI
         private volatile bool _scanCancel;
         // Tani surerken true (yalnizca arayuz is parcaciginda okunur/yazilir).
         private bool _diagRunning;
+        // U15: DNS geri alma / servis kur-kaldir is parcaciginda surerken true
+        // (yalnizca arayuz is parcaciginda okunur/yazilir).
+        private bool _busyOp;
 
         // "Sahte paket yöntemi" listesindeki secenekler (ad <-> deger ayni sirada).
         // Listede olmayan bir bilesim (config.ini / tarama sonucu) "Özel: ..." olarak eklenir.
@@ -256,8 +259,7 @@ namespace NewWRLDPI
                     AppendLog("Tarama sürerken DNS geri alınamaz; önce 'Taramayı durdur'a basın.");
                     return;
                 }
-                try { AppendLog(DnsHelper.ResetDns()); }
-                catch (Exception ex) { AppendLog("DNS geri alınamadı: " + ex.Message); }
+                ResetDnsAsync();
             };
             Controls.Add(_btnDnsReset);
             y += 44;
@@ -296,7 +298,19 @@ namespace NewWRLDPI
             };
             Controls.Add(_log);
 
-            FormClosing += (s, e) => { _scanCancel = true; SaveUiToConfig(); StopEngine(); };
+            FormClosing += (s, e) =>
+            {
+                // U15: DNS geri alma / servis islemi yarida kesilirse bir arayuz geri alinmis,
+                // digeri hala 1.1.1.1'de kalabilir. Kullanici kapatirken bekle; Windows
+                // kapanisi gibi diger nedenlerde engelleme.
+                if (_busyOp && e.CloseReason == CloseReason.UserClosing)
+                {
+                    e.Cancel = true;
+                    AppendLog("İşlem sürüyor (DNS / servis); bitince pencereyi kapatabilirsiniz.");
+                    return;
+                }
+                _scanCancel = true; SaveUiToConfig(); StopEngine();
+            };
             AppendLog("NewWRLDPI hazır. Sağlayıcınızı seçip 'Başlat'a basın.");
             AppendLog("Not: Program Yönetici hakları ile çalışmalıdır.");
         }
@@ -396,7 +410,7 @@ namespace NewWRLDPI
 
         private void StartEngine()
         {
-            if (_engine != null) return;
+            if (_engine != null || _busyOp) return;
             try
             {
                 SaveUiToConfig();
@@ -480,7 +494,8 @@ namespace NewWRLDPI
             try { DnsHelper.Teardown(AppendLog); } catch { }
             if (_btnStop != null)
             {
-                _btnStart.Enabled = true;
+                // U15: DNS geri alma surerken Durdur'a basildiysa Baslat kilitli kalsin.
+                _btnStart.Enabled = !_busyOp;
                 _btnStop.Enabled = false;
                 SetStrategyControls(true);
             }
@@ -567,7 +582,7 @@ namespace NewWRLDPI
                 AppendLog("Tarama sürerken Tanı çalıştırılamaz; tarama bitince (ya da 'Taramayı durdur' sonrası) yeniden deneyin.");
                 return;
             }
-            if (_diagRunning) return;
+            if (_diagRunning || _busyOp) return;
             _diagRunning = true;
             _btnDiag.Enabled = false;
             _btnTest.Enabled = false;
@@ -607,9 +622,10 @@ namespace NewWRLDPI
                     BeginInvoke(new Action(() =>
                     {
                         _diagRunning = false;
-                        _btnDiag.Enabled = true;
+                        // U15: Tani surerken baslayan DNS geri alma bitene kadar kilitli kalsinlar.
+                        _btnDiag.Enabled = !_busyOp;
                         _btnTest.Enabled = true;
-                        _btnScan.Enabled = true;
+                        _btnScan.Enabled = !_busyOp;
                     }));
                 }
                 catch { /* pencere kapandi */ }
@@ -629,6 +645,11 @@ namespace NewWRLDPI
             if (_diagRunning)
             {
                 AppendLog("Tanı sürerken tarama başlatılamaz; Tanı bitince yeniden deneyin.");
+                return;
+            }
+            if (_busyOp)
+            {
+                AppendLog("DNS / servis işlemi sürerken tarama başlatılamaz; bitince yeniden deneyin.");
                 return;
             }
 
@@ -805,6 +826,12 @@ namespace NewWRLDPI
 
         private void ServiceAction(bool install)
         {
+            if (_busyOp) return;
+            if (_scanning)
+            {
+                AppendLog("Tarama sürerken servis kurulamaz / kaldırılamaz; önce 'Taramayı durdur'a basın.");
+                return;
+            }
             SaveUiToConfig();
             // Servis kurulurken penceredeki motor calisiyorsa once durdur;
             // aksi halde servis kilidi alamaz ve baslatilamaz.
@@ -813,19 +840,77 @@ namespace NewWRLDPI
                 AppendLog("Penceredeki motor durduruluyor (servis devralacak).");
                 StopEngine();
             }
+            // U15: sc dizisi (durdur/sil beklemesi, kopyalama denemeleri, "Running" beklemesi)
+            // onlarca saniye surebilir; arayuz donmasin diye is parcaciginda.
+            AppendLog(install ? "Servis kuruluyor..." : "Servis kaldırılıyor...");
+            BeginBusy(install ? "servis kuruluyor…" : "servis kaldırılıyor…");
+            System.Threading.ThreadPool.QueueUserWorkItem(state =>
+            {
+                bool ok = false;
+                string msg;
+                try { msg = install ? ServiceControl.Install(out ok) : ServiceControl.Uninstall(out ok); }
+                catch (Exception ex) { ok = false; msg = "Servis işlemi hatası: " + ex.Message; }
+                EndBusyAsync(msg, ok ? "Servis" : "Servis hatası", ok);
+            });
+        }
+
+        // U15: "DNS'i geri al" is parcaciginda. ResetDns, arka planda Apply suruyorsa
+        // surecler arasi kilit icin 20 sn'ye kadar bekler, sonra her arayuz icin netsh calistirir.
+        private void ResetDnsAsync()
+        {
+            if (_busyOp) return;
+            AppendLog("DNS geri alınıyor...");
+            BeginBusy("DNS geri alınıyor…");
+            System.Threading.ThreadPool.QueueUserWorkItem(state =>
+            {
+                string msg;
+                bool ok = true;
+                try { msg = DnsHelper.ResetDns(); }
+                catch (Exception ex) { ok = false; msg = "DNS geri alınamadı: " + ex.Message; }
+                // Basarili geri almada eskisi gibi yalnizca log (pencere acilmaz).
+                EndBusyAsync(msg, ok ? null : "DNS hatası", ok);
+            });
+        }
+
+        // U15: uzun islem baslarken cakisan dugmeleri kilitler (UI is parcaciginda cagrilir).
+        private void BeginBusy(string status)
+        {
+            _busyOp = true;
+            _btnDnsReset.Enabled = false;
+            _btnServiceInstall.Enabled = false;
+            _btnServiceRemove.Enabled = false;
+            _btnStart.Enabled = false;
+            _btnScan.Enabled = false;
+            _btnBackground.Enabled = false;
+            _btnDiag.Enabled = false;
+            UpdateStatus(status);
+        }
+
+        // U15: is parcacigindan cagrilir; sonucu UI is parcaciginda yazar, dugmeleri
+        // o anki duruma (motor / tarama / Tani) gore acar. title null ise pencere gosterilmez.
+        private void EndBusyAsync(string msg, string title, bool ok)
+        {
             try
             {
-                bool ok;
-                string msg = install ? ServiceControl.Install(out ok) : ServiceControl.Uninstall(out ok);
-                AppendLog(msg);
-                MessageBox.Show(msg, ok ? "Servis" : "Servis hatası", MessageBoxButtons.OK,
-                    ok ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+                BeginInvoke(new Action(() =>
+                {
+                    _busyOp = false;
+                    bool idle = !_scanning;
+                    _btnDnsReset.Enabled = idle;
+                    _btnServiceInstall.Enabled = idle;
+                    _btnServiceRemove.Enabled = idle;
+                    _btnBackground.Enabled = idle;
+                    _btnStart.Enabled = idle && _engine == null;
+                    _btnScan.Enabled = !_diagRunning;
+                    _btnDiag.Enabled = idle && !_diagRunning;
+                    UpdateStatus(_engine != null ? "çalışıyor" : "hazır");
+                    AppendLog(msg);
+                    if (title != null)
+                        MessageBox.Show(msg, title, MessageBoxButtons.OK,
+                            ok ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+                }));
             }
-            catch (Exception ex)
-            {
-                AppendLog("Servis işlemi hatası: " + ex.Message);
-                MessageBox.Show(ex.Message, "Servis hatası", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+            catch { /* pencere kapandi */ }
         }
 
         private void UpdateStatus(string s)

@@ -50,6 +50,9 @@ basit DPI eşleştiricileri engellenen alan adını göremez ve bağlantı kurul
   Roblox'a gerçek TLS el sıkışması yapar), sonucu tablo olarak yazar, çalışan ilk yöntemi ayarlara
   uygular ve tabloyu exe yanına `tarama-sonucu.txt` olarak kaydeder. Tarama sürerken sonucu
   bozmamak için "Tanı (rapor)" ve "DNS'i geri al" kilitlidir; Tanı sürerken de tarama başlatılamaz.
+  "DNS'i geri al", "Servis olarak kur" ve "Servisi kaldır" arka planda çalışır (pencere donmaz);
+  bitene kadar bu düğmeler, "Başlat", "Otomatik bul", "Arka planda çalıştır" ve "Tanı" kilitlidir,
+  pencere de kapatılamaz (yarıda kalan DNS geri alması bir arayüzü eski ayarda bırakabilirdi).
 - **Bağlantı testi** — Discord/Roblox adreslerine gerçek TLS el sıkışması dener ve çalışan motorun
   (pencere, servis ya da arka plan) o hatta işe yarayıp yaramadığını uygulamayı açmadan gösterir.
 - **QUIC engelleme (UDP 443)** — Discord, Roblox gibi **uygulamalar** önce QUIC dener; QUIC'te

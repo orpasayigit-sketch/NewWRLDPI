@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| U15 | Çözüldü | 2026-12-30 | U15: DNS geri alma ve servis kur/kaldir is parcaciginda |
 | M7 takibi (haftalık inceleme) | Çözüldü (yalnızca son 3 sn'de istek gönderilen akış) | 2026-12-29 | M7: RST suzmeyi yakin zamanda istek gonderilen akislarla sinirla |
 | M7 | Çözüldü (varsayılan kapalı, `drop_injected=1`) | 2026-12-28 | M7: gelen sahte RST ve HTTP 30x suzme |
 | M6 | Çözüldü (istek tespiti doğrudan; Host bölmesi varsayılan kapalı, `http_host_split=1`) | 2026-12-27 | M6: port 80'de yalnizca HTTP istegini bol, Host'a gore bolme |
@@ -39,6 +40,41 @@ En yeni kayıt en üsttedir.
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
 
 ---
+
+## 2026-12-30 — U15: DNS geri alma ve servis kur/kaldır arayüzü dondurmasın
+
+**Değişenler** (yalnızca `src/MainForm.cs` ve `README.md`)
+- `_busyOp` alanı (UI iş parçacığında okunur/yazılır).
+- `ResetDnsAsync` (yeni): "DNS'i geri al" `DnsHelper.ResetDns()`'i artık `ThreadPool`'da çağırır.
+  Başarıda eskisi gibi yalnızca günlüğe yazar; hata olursa ayrıca hata penceresi açılır.
+- `ServiceAction`: `SaveUiToConfig` ve gerekiyorsa `StopEngine` UI iş parçacığında (eskisi gibi,
+  senkron) çalışır, sonra `ServiceControl.Install/Uninstall` `ThreadPool`'a gider. Sonuç penceresi ve
+  günlük satırı eskisi gibi. Tarama sürerken çağrılırsa reddeder (düğme zaten kilitliydi, ikinci kontrol).
+- `BeginBusy` / `EndBusyAsync` (yeni): işlem süresince `_btnDnsReset`, `_btnServiceInstall`,
+  `_btnServiceRemove`, `_btnStart`, `_btnScan`, `_btnBackground`, `_btnDiag` kilitli, durum satırı
+  "DNS geri alınıyor…" / "servis kuruluyor…" / "servis kaldırılıyor…". Bitince `BeginInvoke` ile
+  düğmeler o anki duruma (motor açık mı, Tanı sürüyor mu) göre açılır, sonuç `AppendLog` + `MessageBox`.
+- `FormClosing`: işlem sürerken kullanıcı kapatırsa (`CloseReason.UserClosing`) kapanma iptal edilir ve
+  günlüğe "İşlem sürüyor" yazılır; Windows kapanışı gibi diğer nedenler engellenmez.
+- `StartEngine`, `RunDiag`, `RunScan` `_busyOp` iken başlamaz; `StopEngine` ve Tanı bitişi işlem
+  sürerken Başlat / Otomatik bul / Tanı'yı yeniden açmaz.
+- `README.md`: "Otomatik bul" maddesinin altına kilit ve kapanma davranışı eklendi.
+- Yeni `config.ini` anahtarı yok. Test eklenmedi (yalnızca WinForms kodu; saf fonksiyon yok).
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile tüm `src/*.cs` derlendi, hata yok.
+
+**Windows'ta deneme**
+1. Pencerede "DNS'i geri al": pencere donmamalı, durum satırı "DNS geri alınıyor…" yazmalı, düğmeler
+   kilitlenmeli; bitince günlükte sonuç satırı çıkmalı ve düğmeler açılmalı.
+2. Hemen ardından (işlem sürerken) pencereyi X ile kapatmayı deneyin: kapanmamalı, günlükte
+   "İşlem sürüyor" görünmeli; bitince kapanabilmeli.
+3. "Servis olarak kur" (motor açıkken de): motor durmalı, pencere 20 sn'ye kadar yanıt vermeye devam
+   etmeli, sonunda "Servis kuruldu ve baslatildi" penceresi çıkmalı. "Servisi kaldır" için aynısı.
+4. Motor açıkken "DNS'i geri al" ve işlem sürerken "Durdur": Başlat işlem bitene kadar kilitli kalmalı.
+
+**Bilinen riskler / kalan iş:** Motor açıkken istatistik olayı durum satırını "çalışıyor — …" ile
+üzerine yazabilir (yalnızca görüntü). Tanı sürerken "DNS'i geri al" eskisi gibi serbest (DnsHelper'ın
+kilidi korur). Sıradaki madde: U16.
 
 ## 2026-12-29 — M7 takibi: RST süzmeyi istek penceresiyle sınırla
 
