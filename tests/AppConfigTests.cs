@@ -19,6 +19,73 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("AppConfig: gidis-donus", RoundTrip);
             TestRunner.Add("AppConfig: ipv6 / multi_segment okunur, yazilir, motora gecer (M1/M2 geri gelmesin)", Ipv6MultiSegmentRoundTrip);
             TestRunner.Add("AppConfig: roblox_relay okunur/yazilir, varsayilan kapali", RobloxRelayFlag);
+            TestRunner.Add("AppConfig.ExplicitOrNull: esit -> null, farkli -> deger (U16)", ExplicitOrNullBasic);
+            TestRunner.Add("AppConfig.SetStrategy: profil varsayilanina esit secim config.ini'ye yazilmaz (U16)", StrategyDefaultNotWritten);
+            TestRunner.Add("AppConfig.SetStrategy: farkli secim yazilir, pin=true her durumda yazar (U16)", StrategyExplicitWritten);
+        }
+
+        private static void ExplicitOrNullBasic()
+        {
+            Assert.False(AppConfig.ExplicitOrNull(SplitMode.Both, SplitMode.Both).HasValue, "esit -> null");
+            var v = AppConfig.ExplicitOrNull(SplitMode.SniBased, SplitMode.Both);
+            Assert.True(v.HasValue && v.Value == SplitMode.SniBased, "farkli -> deger");
+            Assert.False(AppConfig.ExplicitOrNull(true, true).HasValue, "bool esit -> null");
+        }
+
+        private static string Joined(AppConfig c)
+        {
+            return string.Join("\n", c.ToLines().ToArray());
+        }
+
+        private static void StrategyDefaultNotWritten()
+        {
+            // Pencereyi acip kapatan Vodafone kullanicisi: arayuz profil varsayilanini gosteriyor.
+            var c = new AppConfig();
+            c.Profile = "Vodafone";
+            var d = EngineOptions.ForProfile("Vodafone");
+            c.SetStrategy(d.FakeMethods, d.Mode, d.ReverseFrag, false);
+            Assert.False(c.FakeMethods.HasValue, "yontem null");
+            Assert.False(c.Mode.HasValue, "bolme turu null");
+            Assert.False(c.ReverseFrag.HasValue, "ters sira null");
+            string all = Joined(c);
+            Assert.True(all.IndexOf("fake_method=") < 0, "fake_method yazilmaz: " + all);
+            Assert.True(all.IndexOf("split_mode=") < 0, "split_mode yazilmaz: " + all);
+            Assert.True(all.IndexOf("reverse_frag=") < 0, "reverse_frag yazilmaz: " + all);
+
+            // Eski surumun kilitledigi (varsayilana esit) degerler bir sonraki kayitta temizlenir.
+            var old = AppConfig.FromLines(new[] { "profile=Genel", "split_mode=both", "reverse_frag=0" });
+            Assert.True(old.Mode.HasValue && old.ReverseFrag.HasValue, "eski dosya acik deger tasiyor");
+            var g = EngineOptions.ForProfile("Genel");
+            old.SetStrategy(g.FakeMethods, g.Mode, g.ReverseFrag, false);
+            Assert.False(old.Mode.HasValue, "eski split_mode temizlendi");
+            Assert.False(old.ReverseFrag.HasValue, "eski reverse_frag temizlendi");
+            Assert.Equal((int)g.Mode, (int)old.ToEngineOptions().Mode, "motor yine profil varsayilanini kullanir");
+        }
+
+        private static void StrategyExplicitWritten()
+        {
+            var c = new AppConfig();
+            c.Profile = "Genel";
+            var g = EngineOptions.ForProfile("Genel");
+            c.SetStrategy(FakeMethod.BadSeq, SplitMode.SniBased, true, false);
+            string all = Joined(c);
+            Assert.True(all.IndexOf("split_mode=") >= 0, "farkli bolme turu yazilir: " + all);
+            Assert.True(all.IndexOf("reverse_frag=1") >= 0, "farkli ters sira yazilir: " + all);
+            Assert.True(c.FakeMethods.HasValue == (FakeMethod.BadSeq != g.FakeMethods), "yontem yalnizca farkliysa yazilir");
+            var back = AppConfig.FromLines(c.ToLines()).ToEngineOptions();
+            Assert.Equal((int)SplitMode.SniBased, (int)back.Mode, "gidis-donus bolme turu");
+            Assert.True(back.ReverseFrag, "gidis-donus ters sira");
+
+            // Tarama sonucu (pin=true) profil varsayilanina esit olsa da acikca yazilir.
+            var p = new AppConfig();
+            p.Profile = "Genel";
+            p.SetStrategy(g.FakeMethods, g.Mode, g.ReverseFrag, true);
+            Assert.True(p.FakeMethods.HasValue && p.Mode.HasValue && p.ReverseFrag.HasValue, "pin: hepsi acik");
+
+            // method/mode null -> mevcut deger degismez.
+            var k = AppConfig.FromLines(new[] { "split_mode=sni" });
+            k.SetStrategy(null, null, false, false);
+            Assert.True(k.Mode.HasValue && k.Mode.Value == SplitMode.SniBased, "null mode eski degeri korur");
         }
 
         private static void RobloxRelayFlag()

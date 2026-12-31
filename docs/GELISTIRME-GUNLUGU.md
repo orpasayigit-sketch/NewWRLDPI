@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| U16 | Çözüldü | 2026-12-31 | U16: profil varsayilanini config.ini'ye kilitleme |
 | U15 | Çözüldü | 2026-12-30 | U15: DNS geri alma ve servis kur/kaldir is parcaciginda |
 | M7 takibi (haftalık inceleme) | Çözüldü (yalnızca son 3 sn'de istek gönderilen akış) | 2026-12-29 | M7: RST suzmeyi yakin zamanda istek gonderilen akislarla sinirla |
 | M7 | Çözüldü (varsayılan kapalı, `drop_injected=1`) | 2026-12-28 | M7: gelen sahte RST ve HTTP 30x suzme |
@@ -40,6 +41,41 @@ En yeni kayıt en üsttedir.
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
 
 ---
+
+## 2026-12-31 — U16: profil varsayılanı config.ini'ye kilitlenmesin
+
+**Değişenler**
+- `src/AppConfig.cs`: `ExplicitOrNull<T>(value, profileDefault)` (saf; eşitse `null`) ve
+  `SetStrategy(method, mode, reverse, pin)`. `pin=false` iken yöntem / bölme türü / ters sıra, seçili
+  profilin `EngineOptions.ForProfile` varsayılanına eşitse `null` kalır (`ToLines` yazmaz); `pin=true`
+  iken her durumda açık değer. `method`/`mode` `null` ise alan değişmez (eski "seçim yoksa dokunma").
+- `src/MainForm.cs`: `SaveUiToConfig` üç alanı artık `_cfg.SetStrategy(..., _pinStrategy)` ile yazar.
+  `_pinStrategy` (yeni alan) `FinishScan` çalışan yöntemi uygularken `true` olur (tarama sonucu açıkça
+  yazılmaya devam eder); kullanıcı profili değiştirince (`ApplyProfileDefaults`) `false` olur.
+- `README.md`: config.ini tablosunun üstüne bu üç anahtarın ne zaman yazıldığı notu.
+- `tests/AppConfigTests.cs`: 3 yeni test (eşit → yazılmaz, eski dosyadaki eşit değer temizlenir, farklı →
+  yazılır + gidiş-dönüş, `pin=true`, `null` seçim eski değeri korur).
+- Yeni `config.ini` anahtarı yok.
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama ve testler derlendi, hata yok. 281 testten 266
+geçti, 9 atlandı (WinDivert.dll), 6 başarısız (öncekiyle aynı `CertAuthority` / mono
+`PlatformNotSupportedException`); yeni 3 test geçti.
+
+**Windows'ta deneme**
+1. `test.ps1`: tüm testler geçmeli.
+2. `build\config.ini`'yi silin, pencereyi açıp profili "Vodafone" seçin, kapatın. Dosyada `fake_method`,
+   `split_mode`, `reverse_frag` satırları **olmamalı**; yeniden açınca arayüz yine Vodafone varsayılanını
+   (`seq,chksum`, ters sıra açık) göstermeli.
+3. Yöntemi elle `ttl` yapıp kapatın: `fake_method=ttl` yazılmalı (varsayılandan farklı).
+4. Eski sürümün yazdığı `split_mode=both` / `reverse_frag=0` içeren bir dosyayla (profil Genel) pencereyi
+   açıp kapatın: iki satır silinmeli.
+5. "Otomatik bul" bir yöntem bulduğunda üç satır da (varsayılana eşit olsa bile) yazılmalı.
+
+**Bilinen riskler / kalan iş:** Sabitleme yalnızca o pencere oturumunda geçerli: tarama sonucu profil
+varsayılanına eşitse, sonraki açılıştaki ilk kayıtta satırlar silinir. Etkin davranış aynı kalır; yalnızca
+ileride o profilin varsayılanı değişirse kullanıcı tarama sonucu yerine yeni varsayılanı alır (U16'nın
+amacıyla uyumlu). `split` (sabit pozisyonlar) hâlâ her kayıtta yazılıyor; maddenin kapsamı dışında.
+Sıradaki madde: K3 (betik kısmı, `build.ps1` SHA256 denetimi).
 
 ## 2026-12-30 — U15: DNS geri alma ve servis kur/kaldır arayüzü dondurmasın
 

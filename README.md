@@ -288,6 +288,11 @@ Servis ise kendi kopyasını, `C:\Program Files\NewWRLDPI\config.ini` dosyasın�
 ayar değiştirdikten sonra **"Servis olarak kur"** düğmesine yeniden basın (ayarlar kopyalanır,
 servis yeniden başlar) ya da o dosyayı düzenleyip `Restart-Service NewWRLDPI` çalıştırın.
 
+`fake_method`, `split_mode` ve `reverse_frag` yalnızca seçtiğiniz değer profilin varsayılanından
+farklıysa (ya da "Otomatik bul" bulduysa) `config.ini`'ye yazılır. Böylece profil varsayılanını
+kullanan herkes, sonraki sürümdeki profil düzeltmelerini kendiliğinden alır. Eski sürümün yazdığı ve
+profil varsayılanına eşit olan değerler pencerede bir sonraki kayıtta (Başlat, kapatma) silinir.
+
 | `config.ini` anahtarı | Değer |
 |---|---|
 | `fake_method` | `ttl`, `seq`, `chksum`, `md5`, `noack` — virgülle birleştirilebilir (örn. `seq,chksum`). Yoksa profil varsayılanı. |

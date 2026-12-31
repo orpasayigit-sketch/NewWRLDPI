@@ -51,6 +51,7 @@ namespace NewWRLDPI
         // U15: DNS geri alma / servis kur-kaldir is parcaciginda surerken true
         // (yalnizca arayuz is parcaciginda okunur/yazilir).
         private bool _busyOp;
+        private bool _pinStrategy;   // tarama sonucu uygulandi: yontem acikca config.ini'ye yazilsin (U16)
 
         // "Sahte paket yöntemi" listesindeki secenekler (ad <-> deger ayni sirada).
         // Listede olmayan bir bilesim (config.ini / tarama sonucu) "Özel: ..." olarak eklenir.
@@ -357,6 +358,8 @@ namespace NewWRLDPI
 
         private void ApplyProfileDefaults()
         {
+            // Kullanici profili degistirdi: tarama sonucunun sabitlenmesi biter (U16).
+            _pinStrategy = false;
             var o = EngineOptions.ForProfile(_profile.Text);
             _split.Text = string.Join(",", o.FixedSplitPositions);
             SelectMethod(o.FakeMethods);
@@ -393,9 +396,12 @@ namespace NewWRLDPI
             _cfg.FakeDesync = _fakeDesync.Checked;
             int ttlv;
             if (int.TryParse(_fakeTtl.Text.Trim(), out ttlv) && ttlv > 0 && ttlv <= 64) _cfg.FakeTtl = ttlv;
-            if (_fakeMethod.SelectedIndex >= 0) _cfg.FakeMethods = _methodValues[_fakeMethod.SelectedIndex];
-            if (_splitMode.SelectedIndex >= 0) _cfg.Mode = SplitModeValues[_splitMode.SelectedIndex];
-            _cfg.ReverseFrag = _reverseFrag.Checked;
+            // Profil varsayilanina esit secim config.ini'ye yazilmaz (U16); tarama sonucu sabitlenir.
+            FakeMethod? method = null;
+            if (_fakeMethod.SelectedIndex >= 0) method = _methodValues[_fakeMethod.SelectedIndex];
+            SplitMode? mode = null;
+            if (_splitMode.SelectedIndex >= 0) mode = SplitModeValues[_splitMode.SelectedIndex];
+            _cfg.SetStrategy(method, mode, _reverseFrag.Checked, _pinStrategy);
             if (_dnsMode.SelectedIndex >= 0) _cfg.DnsMode = DnsModeValues[_dnsMode.SelectedIndex];
             _cfg.DnsPrimary = _dns.Text;
             _cfg.RobloxRelay = _robloxRelay.Checked;
@@ -775,6 +781,7 @@ namespace NewWRLDPI
             _fakeDesync.Checked = best.Methods != FakeMethod.None;
             if (best.Methods != FakeMethod.None) SelectMethod(best.Methods);
             _fakeTtl.Text = best.Ttl.ToString();
+            _pinStrategy = true;   // tarama sonucu profil varsayilanina esit olsa da acikca yazilsin
             SaveUiToConfig();
 
             AppendLog("SONUÇ: ÇALIŞAN YÖNTEM BULUNDU ve ayarlara uygulandı → " + best.Name);

@@ -144,6 +144,25 @@ namespace NewWRLDPI
             return lines;
         }
 
+        // Profil varsayilanina esit secim icin null (config.ini'ye yazilmaz), farkliysa deger (U16).
+        public static T? ExplicitOrNull<T>(T value, T profileDefault) where T : struct
+        {
+            if (EqualityComparer<T>.Default.Equals(value, profileDefault)) return null;
+            return value;
+        }
+
+        // Arayuzdeki yontem / bolme turu / ters sira secimini ayarlara yazar (U16).
+        // pin=false: secili profilin varsayilanina esit olan deger null kalir, boylece
+        // sonraki surumdeki profil duzeltmeleri kullaniciya ulasir. pin=true (tarama sonucu):
+        // deger her durumda acikca yazilir. method/mode null ise o alan degismez.
+        public void SetStrategy(FakeMethod? method, SplitMode? mode, bool reverse, bool pin)
+        {
+            var d = EngineOptions.ForProfile(Profile);
+            if (method.HasValue) FakeMethods = pin ? method : ExplicitOrNull(method.Value, d.FakeMethods);
+            if (mode.HasValue) Mode = pin ? mode : ExplicitOrNull(mode.Value, d.Mode);
+            ReverseFrag = pin ? (bool?)reverse : ExplicitOrNull(reverse, d.ReverseFrag);
+        }
+
         public void Save()
         {
             try { File.WriteAllLines(Path, ToLines()); }
