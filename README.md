@@ -243,6 +243,9 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 Çıktı: `build\NewWRLDPI.exe` + `WinDivert.dll` + `WinDivert64.sys`.
 Betik, Windows'ta hazır bulunan C# derleyicisini
 (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`) kullanır.
+Derlemeden önce `native\x64\WinDivert.dll` ve `WinDivert64.sys` dosyalarının SHA256 değeri,
+resmî WinDivert 2.2.2-A arşivindeki değerlerle karşılaştırılır. Uyuşmazsa ya da dosya eksikse
+derleme (ve `paketle.ps1` / `guncelle.ps1`) durur.
 
 ### Testler
 

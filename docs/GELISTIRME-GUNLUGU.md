@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| K3 (betik kısmı) | Kısmen (`build.ps1` SHA256 denetimi; `/warn:2` iş akışı tarafı proje sahibinde) | 2027-01-01 | K3: build.ps1 WinDivert 2.2.2 SHA256 denetimi |
 | U16 | Çözüldü | 2026-12-31 | U16: profil varsayilanini config.ini'ye kilitleme |
 | U15 | Çözüldü | 2026-12-30 | U15: DNS geri alma ve servis kur/kaldir is parcaciginda |
 | M7 takibi (haftalık inceleme) | Çözüldü (yalnızca son 3 sn'de istek gönderilen akış) | 2026-12-29 | M7: RST suzmeyi yakin zamanda istek gonderilen akislarla sinirla |
@@ -41,6 +42,36 @@ En yeni kayıt en üsttedir.
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
 
 ---
+
+## 2027-01-01 — K3 (betik kısmı): WinDivert ikililerinin SHA256 denetimi
+
+**Değişenler**
+- `build.ps1`: `csc.exe` bulunduktan hemen sonra, derlemeden önce `native\x64\WinDivert.dll` ve
+  `native\x64\WinDivert64.sys` için `Get-FileHash -Algorithm SHA256` alınır ve betiğe sabit yazılmış
+  resmî 2.2.2-A değerleriyle karşılaştırılır. Dosya yoksa ya da değer uyuşmazsa `throw` (çıkış kodu 1):
+  derleme durur; `paketle.ps1`, `guncelle.ps1` ve CI bu çıkış kodunu zaten denetliyor.
+  Beklenen değerler: `WinDivert.dll` `C1E060EE…D7D9A2`, `WinDivert64.sys` `8DA08533…90DDC2`.
+  Değerler `github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip` arşivinden
+  hesaplandı ve depodaki dosyalarla birebir aynı (x86 klasöründeki üç dosya da arşivle aynı; onlar
+  dağıtılmadığı için denetlenmiyor).
+- `README.md`: "Derleme" bölümüne denetim notu.
+- Yeni `config.ini` anahtarı yok. C# değişikliği yok; `native/` ve iş akışı dosyalarına dokunulmadı.
+
+**Derleme:** C# değişmedi. Betik yerelde PowerShell 7.4 ile ayrıştırıldı (0 hata); denetim bloğu
+ayrıca çalıştırıldı: depodaki dosyalarla geçiyor, bir bayt eklenmiş DLL'de ve eksik `.sys`'de duruyor.
+Windows PowerShell 5.1'de çalıştırılmadı (`[ordered]` ve `Get-FileHash` 4.0+ ile var).
+
+**Windows'ta deneme**
+1. `build.ps1`: "WinDivert 2.2.2 ikilileri doğrulandı (SHA256)." satırı görünmeli, derleme eskisi gibi bitmeli.
+2. `native\x64\WinDivert.dll`'in bir kopyasını alıp dosyanın sonuna bir bayt ekleyin, `build.ps1`'i
+   çalıştırın: "resmi WinDivert 2.2.2 dosyasi degil … Derleme durduruldu." ile durmalı. Dosyayı geri koyun
+   (`git checkout native`).
+3. CI'da "Derle (csc.exe)" adımının günlüğünde aynı doğrulama satırı görünmeli.
+
+**Bilinen riskler / kalan iş:** `.gitattributes` yok; biri `core.autocrlf` ile ikilileri bozarsa artık
+derleme durur (istenen davranış). K3'ün kalan kısmı `/warn:2` uyarı düzeyi. Bayrak `build.ps1`'de, ama
+düzeyi yükseltmek CI'ı mevcut uyarılarla kırabilir ve bu ortamda csc yok; haftalık incelemeye bırakıldı.
+Sıradaki madde: M9.
 
 ## 2026-12-31 — U16: profil varsayılanı config.ini'ye kilitlenmesin
 

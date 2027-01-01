@@ -17,6 +17,25 @@ if (-not (Test-Path $csc)) {
 if (-not (Test-Path $csc)) { throw "csc.exe bulunamadi. .NET Framework 4.x gerekli." }
 Write-Host "Derleyici: $csc"
 
+# --- WinDivert ikililerini dogrula (K3) ---
+# Dagitilan dosyalar resmi WinDivert 2.2.2-A arsivindeki (WinDivert-2.2.2-A.zip,
+# github.com/basil00/WinDivert/releases) x64 dosyalarla birebir ayni olmali.
+# Degismis ya da bozulmus bir surucu/DLL ile derleme ve paketleme yapilmaz.
+# WinDivert surumu bilincli olarak yukseltilirse bu degerler de guncellenmeli.
+$expectedNative = [ordered]@{
+    "native\x64\WinDivert.dll"   = "C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2"
+    "native\x64\WinDivert64.sys" = "8DA085332782708D8767BCACE5327A6EC7283C17CFB85E40B03CD2323A90DDC2"
+}
+foreach ($rel in $expectedNative.Keys) {
+    $p = Join-Path $root $rel
+    if (-not (Test-Path $p)) { throw "$rel bulunamadi. WinDivert 2.2.2 dosyalari eksik." }
+    $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash
+    if ($h -ne $expectedNative[$rel]) {
+        throw "$rel resmi WinDivert 2.2.2 dosyasi degil (SHA256 $h, beklenen $($expectedNative[$rel])). Derleme durduruldu."
+    }
+}
+Write-Host "WinDivert 2.2.2 ikilileri dogrulandi (SHA256)."
+
 # --- cikti klasoru ---
 New-Item -ItemType Directory -Force $out | Out-Null
 
