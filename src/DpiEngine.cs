@@ -48,8 +48,13 @@ namespace NewWRLDPI
         public event Action<string> Log;
         public event Action<long, long> Stats; // (islenen paket, bolunen paket)
 
+        // Sayaclar birden fazla is parcacigindan yazilip Stop / Stats tarafindan okunur:
+        // artirma Interlocked.Increment, okuma Interlocked.Read ile (M9; 32 bit surecte
+        // 64 bit long okumasi bolunebilir).
         private long _processed;
         private long _modified;
+        // Bolunmus paketin bir kismi gonderilebildi, kalani gonderilemedi (M9).
+        private long _partialSend;
 
         public bool IsRunning { get { return _running; } }
         public string ProfileName { get { return _opt.ProfileName; } }
@@ -229,11 +234,18 @@ namespace NewWRLDPI
             _injectWatch = false;
             _recent.Clear();
             if (_opt.DropInjected)
-                Emit("Sahte RST / HTTP 30x: dusurulen " + _injectedDropped + ", denetimden gecip iletilen " + _injectedPassed
-                    + " (bunlarin " + _injectedNoRequest + " tanesi imzaya uyup yakin zamanda istek gonderilmemis baglantidan).");
+                Emit("Sahte RST / HTTP 30x: dusurulen " + Interlocked.Read(ref _injectedDropped)
+                    + ", denetimden gecip iletilen " + Interlocked.Read(ref _injectedPassed)
+                    + " (bunlarin " + Interlocked.Read(ref _injectedNoRequest) + " tanesi imzaya uyup yakin zamanda istek gonderilmemis baglantidan).");
             if (_opt.AutoTtl)
-                Emit("Otomatik TTL: kullanilan " + _autoTtlUsed + ", sunucu yakin diye atlanan " + _autoTtlSkipped + ".");
-            Emit("Motor durdu. Islenen: " + _processed + ", bolunen: " + _modified + ", sahte: " + _faked + ", coklu segment: " + _multiSeg + ", QUIC dusurulen: " + _quicDropped);
+                Emit("Otomatik TTL: kullanilan " + Interlocked.Read(ref _autoTtlUsed)
+                    + ", sunucu yakin diye atlanan " + Interlocked.Read(ref _autoTtlSkipped) + ".");
+            long partial = Interlocked.Read(ref _partialSend);
+            if (partial > 0)
+                Emit("Yarim kalan bolunmus gonderim: " + partial + " (orijinal yeniden gonderilmedi; TCP yeniden iletti).");
+            Emit("Motor durdu. Islenen: " + Interlocked.Read(ref _processed) + ", bolunen: " + Interlocked.Read(ref _modified)
+                + ", sahte: " + Interlocked.Read(ref _faked) + ", coklu segment: " + Interlocked.Read(ref _multiSeg)
+                + ", QUIC dusurulen: " + Interlocked.Read(ref _quicDropped));
         }
 
         private void Loop()
@@ -256,7 +268,7 @@ namespace NewWRLDPI
                     continue;
                 }
 
-                _processed++;
+                long processed = Interlocked.Increment(ref _processed);
                 bool handled = false;
 
                 try
@@ -276,15 +288,15 @@ namespace NewWRLDPI
                     NativeMethods.WinDivertSend(_handle, packet, readLen, out sent, addr);
                 }
 
-                if ((_processed & 0x3F) == 0)
+                if ((processed & 0x3F) == 0)
                 {
                     var hs = Stats;
-                    if (hs != null) hs(_processed, _modified);
+                    if (hs != null) hs(processed, Interlocked.Read(ref _modified));
                 }
             }
 
             var hs2 = Stats;
-            if (hs2 != null) hs2(_processed, _modified);
+            if (hs2 != null) hs2(Interlocked.Read(ref _processed), Interlocked.Read(ref _modified));
         }
 
         // QUIC dusurme dongusu: eslesen UDP 443 paketlerini al ve YENIDEN GONDERME
@@ -308,7 +320,7 @@ namespace NewWRLDPI
                     continue;
                 }
                 // Paketi geri gondermiyoruz => dusurulmus olur.
-                _quicDropped++;
+                Interlocked.Increment(ref _quicDropped);
             }
         }
 
@@ -372,17 +384,17 @@ namespace NewWRLDPI
                         // gonderdigi akis: sonradan gelen gercek RST'lere (Linux
                         // sunucularinda kimlik 0) dokunulmaz.
                         drop = _recent.IsRecent(packet, n, Environment.TickCount);
-                        if (!drop) _injectedNoRequest++;
+                        if (!drop) Interlocked.Increment(ref _injectedNoRequest);
                     }
                 }
                 catch { drop = false; }
 
                 if (drop)
                 {
-                    _injectedDropped++;
+                    Interlocked.Increment(ref _injectedDropped);
                     continue;
                 }
-                _injectedPassed++;
+                Interlocked.Increment(ref _injectedPassed);
                 uint sent;
                 NativeMethods.WinDivertSend(_rstHandle, packet, readLen, out sent, addr);
             }
@@ -399,10 +411,10 @@ namespace NewWRLDPI
             int t = AutoTtl.ComputeFakeTtl(observed);
             if (t <= 0)
             {
-                _autoTtlSkipped++;
+                Interlocked.Increment(ref _autoTtlSkipped);
                 return 0;
             }
-            _autoTtlUsed++;
+            Interlocked.Increment(ref _autoTtlUsed);
             return t;
         }
 
@@ -520,12 +532,7 @@ namespace NewWRLDPI
             {
                 // Ters sira: once son parca. Sunucu TCP geregi dogru birlestirir.
                 if (_opt.ReverseFrag) segs.Reverse();
-                foreach (var s in segs)
-                {
-                    if (!NativeMethods.WinDivertSend(_handle, s.Item1, (uint)s.Item2, out sent, s.Item3))
-                        return false;
-                }
-                _modified++;
+                return SendSegments(segs);
             }
             else
             {
@@ -537,10 +544,37 @@ namespace NewWRLDPI
             return true;
         }
 
+        // Bolunmus segmentleri sirayla gonderir (M9). Hicbiri gidemediyse false: cagiran
+        // orijinali degistirmeden yollar. En az biri gittiyse true: orijinal yeniden
+        // GONDERILMEZ (ayni baytlar bolunmemis halde ikinci kez kabloya cikip DPI'a tam
+        // ClientHello gostermesin); eksik kalan parcalari istemcinin TCP'si yeniden iletir.
+        private bool SendSegments(System.Collections.Generic.List<Tuple<byte[], int, byte[]>> segs)
+        {
+            IntPtr h = _handle;
+            int ok = PacketUtils.SendUntilFailure(segs, delegate(Tuple<byte[], int, byte[]> sg)
+            {
+                uint n;
+                return NativeMethods.WinDivertSend(h, sg.Item1, (uint)sg.Item2, out n, sg.Item3);
+            });
+            if (ok <= 0) return false;
+            if (ok < segs.Count)
+            {
+                int err = Marshal.GetLastWin32Error();
+                // Yalnizca ilk olay gunluge yazilir (her pakette gunluk tasmasin); toplam Stop'ta.
+                if (Interlocked.Increment(ref _partialSend) == 1)
+                    Emit("UYARI: bolunmus paketin " + ok + "/" + segs.Count + " parcasi gonderildi, kalani gonderilemedi ("
+                        + ErrCode(err) + "). Orijinal yeniden gonderilmedi; eksik kisim TCP tarafindan yeniden iletilecek.");
+                return true;
+            }
+            Interlocked.Increment(ref _modified);
+            return true;
+        }
+
         // Cok segmentli ClientHello'nun SNI'yi tasiyan devam segmenti (M2): once
         // secili yontemlerle sahte devam segment(ler)i, sonra SNI uzerinden bolunmus
         // gercek segment. Hicbir sey uygulanamazsa false (paket degismeden gider).
-        // Gercek segment gonderilemezse de false: cagiran orijinali yeniden yollar.
+        // Gercek segment hic gonderilemezse de false: cagiran orijinali yeniden yollar;
+        // bir kismi gittiyse orijinal yeniden gonderilmez (SendSegments, M9).
         private bool SendContinuation(byte[] packet, int len, byte[] addr, ParsedPacket parsed,
             int sniPos, int nameLen, EngineOptions opt)
         {
@@ -576,7 +610,7 @@ namespace NewWRLDPI
                     if (fake == null) continue;
                     uint fs;
                     NativeMethods.WinDivertSend(_handle, fake.Item1, (uint)fake.Item2, out fs, fake.Item3);
-                    _faked++;
+                    Interlocked.Increment(ref _faked);
                 }
             }
 
@@ -584,19 +618,14 @@ namespace NewWRLDPI
             if (segs != null && segs.Count >= 2)
             {
                 if (opt.ReverseFrag) segs.Reverse();
-                foreach (var sg in segs)
-                {
-                    if (!NativeMethods.WinDivertSend(_handle, sg.Item1, (uint)sg.Item2, out sent, sg.Item3))
-                        return false;
-                }
-                _modified++;
+                if (!SendSegments(segs)) return false;
             }
             else
             {
                 if (!NativeMethods.WinDivertSend(_handle, packet, (uint)len, out sent, addr))
                     return false;
             }
-            _multiSeg++;
+            Interlocked.Increment(ref _multiSeg);
             return true;
         }
 
@@ -615,7 +644,7 @@ namespace NewWRLDPI
             if (fake == null) return;
             uint sent;
             NativeMethods.WinDivertSend(_handle, fake.Item1, (uint)fake.Item2, out sent, fake.Item3);
-            _faked++;
+            Interlocked.Increment(ref _faked);
         }
 
         // WinDivert'i acar. Onceki calismadan kalma surucu / WFP nesneleri yuzunden

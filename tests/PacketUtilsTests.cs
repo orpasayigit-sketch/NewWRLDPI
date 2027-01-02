@@ -60,6 +60,12 @@ namespace NewWRLDPI.Tests
             TestRunner.Add("BuildFake: TTL 1..64 araligina sikistirilir", Fake_TtlClamp);
             TestRunner.Add("BuildFake: IPv6 hop limit", Fake_IPv6);
             TestRunner.Add("BuildFake: SNI yoksa null", Fake_NoSni);
+
+            // --- SendUntilFailure (M9) ---
+            TestRunner.Add("SendUntilFailure: hepsi gider", SendUntil_All);
+            TestRunner.Add("SendUntilFailure: ilk hatada durur", SendUntil_StopsAtFailure);
+            TestRunner.Add("SendUntilFailure: ilk parca gidemezse 0", SendUntil_FirstFails);
+            TestRunner.Add("SendUntilFailure: null / bos liste 0", SendUntil_NullEmpty);
         }
 
         // ---------------------------------------------------------------
@@ -613,6 +619,43 @@ namespace NewWRLDPI.Tests
             byte[] pkt = TestPackets.IPv4Tcp(TestPackets.ClientHello(null, 0, false), 443, 1, 0, 0);
             var p = PacketUtils.Parse(pkt, pkt.Length, false);
             Assert.Null(PacketUtils.BuildFakeClientHello(pkt, pkt.Length, TestPackets.Addr(false), p, 5), "SNI yok");
+        }
+    
+        private static void SendUntil_All()
+        {
+            var items = new List<int> { 1, 2, 3 };
+            var seen = new List<int>();
+            int n = PacketUtils.SendUntilFailure(items, delegate(int x) { seen.Add(x); return true; });
+            Assert.Equal(3, n, "gonderilen");
+            Assert.Equal(3, seen.Count, "cagri sayisi");
+            Assert.Equal(1, seen[0], "sira 0");
+            Assert.Equal(3, seen[2], "sira 2");
+        }
+
+        private static void SendUntil_StopsAtFailure()
+        {
+            var items = new List<int> { 1, 2, 3, 4 };
+            var seen = new List<int>();
+            int n = PacketUtils.SendUntilFailure(items, delegate(int x) { seen.Add(x); return x != 3; });
+            Assert.Equal(2, n, "basarili parca");
+            // 3. parca denendi, 4. hic denenmedi.
+            Assert.Equal(3, seen.Count, "denenen parca");
+        }
+
+        private static void SendUntil_FirstFails()
+        {
+            var items = new List<int> { 1, 2 };
+            int calls = 0;
+            int n = PacketUtils.SendUntilFailure(items, delegate(int x) { calls++; return false; });
+            Assert.Equal(0, n, "basarili parca");
+            Assert.Equal(1, calls, "yalnizca ilk parca denenir");
+        }
+
+        private static void SendUntil_NullEmpty()
+        {
+            Assert.Equal(0, PacketUtils.SendUntilFailure<int>(null, delegate(int x) { return true; }), "null liste");
+            Assert.Equal(0, PacketUtils.SendUntilFailure(new List<int>(), null), "null gonderici");
+            Assert.Equal(0, PacketUtils.SendUntilFailure(new List<int>(), delegate(int x) { return true; }), "bos liste");
         }
     }
 }

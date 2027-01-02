@@ -5,6 +5,7 @@ En yeni kayıt en üsttedir.
 
 | Madde | Durum | Tarih | Commit |
 |---|---|---|---|
+| M9 | Kısmen (kısmi gönderim + `Interlocked` sayaçlar; paket başına tampon ayırma kaldı) | 2027-01-02 | M9: kismi gonderimde orijinali yeniden gonderme, sayaclar Interlocked |
 | K3 (betik kısmı) | Kısmen (`build.ps1` SHA256 denetimi; `/warn:2` iş akışı tarafı proje sahibinde) | 2027-01-01 | K3: build.ps1 WinDivert 2.2.2 SHA256 denetimi |
 | U16 | Çözüldü | 2026-12-31 | U16: profil varsayilanini config.ini'ye kilitleme |
 | U15 | Çözüldü | 2026-12-30 | U15: DNS geri alma ve servis kur/kaldir is parcaciginda |
@@ -42,6 +43,42 @@ En yeni kayıt en üsttedir.
 | U1 | Çözüldü | 2026-12-02 | U1: tek ornek kilidi ekle |
 
 ---
+
+## 2027-01-02 — M9 (kısmi): yarım kalan bölünmüş gönderim ve sayaçlar
+
+**Değişenler**
+- `src/PacketUtils.cs`: yeni saf yardımcı `SendUntilFailure<T>(IList<T>, Func<T,bool>)` — parçaları sırayla
+  gönderir, ilk hatada durur, başarıyla gönderilen parça sayısını döndürür.
+- `src/DpiEngine.cs`:
+  - Yeni `SendSegments`: `TrySplitAndSend` ve `SendContinuation` bölünmüş segmentleri artık bununla gönderiyor.
+    Hiçbir parça gidemezse `false` (eskisi gibi `Loop` orijinali değiştirmeden yollar). En az bir parça
+    gittiyse `true`: orijinal **yeniden gönderilmez** (aynı baytlar bölünmemiş hâlde ikinci kez çıkıp DPI'a
+    tam ClientHello göstermesin); eksik kısmı istemcinin TCP'si yeniden iletir, yeniden iletilen paket yine
+    motordan geçip bölünür. İlk olay günlüğe bir kez "UYARI: bölünmüş paketin x/y parçası gönderildi…"
+    olarak yazılır; toplam sayı `Stop`'ta "Yarım kalan bölünmüş gönderim: N" satırıyla (yalnızca N > 0 ise).
+  - Tüm sayaçlar (`_processed`, `_modified`, `_faked`, `_multiSeg`, `_quicDropped`, `_autoTtl*`,
+    `_injected*`) `Interlocked.Increment` ile artırılıp `Interlocked.Read` ile okunuyor (`Stop`, `Stats`).
+- `tests/PacketUtilsTests.cs`: 4 yeni `SendUntilFailure` testi (hepsi gider, ilk hatada durur ve sonrakini
+  denemez, ilk parça gidemezse 0, null/boş liste).
+- Yeni `config.ini` anahtarı yok. Normal yolda (tüm gönderimler başarılı) davranış değişmedi.
+
+**Derleme:** yerelde mono `mcs -langversion:5` ile uygulama ve testler derlendi, hata yok. 285 testten 270
+geçti, 9 atlandı (WinDivert.dll), 6 başarısız (öncekiyle aynı `CertAuthority` / mono
+`PlatformNotSupportedException`); yeni 4 test geçti.
+
+**Windows'ta deneme**
+1. `test.ps1`: tüm testler geçmeli (4 yeni `SendUntilFailure` testi dahil).
+2. Varsayılan ayarlarla Başlat → birkaç site gezin → Durdur. "Motor durdu. İşlenen … bölünen …" satırı
+   eskisi gibi çıkmalı, sayılar sıfırdan büyük olmalı; normal koşulda "Yarım kalan" satırı **çıkmamalı**.
+3. Gönderim hatası elle üretilemiyor; gerçek hatada günlükte tek bir UYARI satırı görülmeli, sayfa birkaç
+   yüz ms gecikmeyle (TCP yeniden iletimi) yine açılmalı.
+
+**Riskler:** Kısmi hatada bağlantı, istemcinin yeniden iletim süresi (RTO, ~200 ms–1 sn) kadar bekler;
+eskiden orijinalin hemen yeniden gönderilmesi bunu önlüyordu ama bölünmemiş ClientHello'yu DPI'a gösteriyordu.
+`WinDivertSend`'in bir pakette başarısız olması zaten nadir.
+
+**Kalan iş (M9):** her pakette yeni tampon ayrılması (`Split`, `BuildFake*`) değişmedi; paket yolunda
+tampon havuzu daha riskli bir değişiklik, ayrı bir dilim olarak bırakıldı.
 
 ## 2027-01-01 — K3 (betik kısmı): WinDivert ikililerinin SHA256 denetimi
 

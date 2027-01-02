@@ -306,6 +306,23 @@ namespace NewWRLDPI
             return 5 + ReadU16(packet, p.PayloadOffset + 3);
         }
 
+        // Parcalari sirayla 'send' ile gonderir; ilk basarisiz gonderimde durur (M9).
+        // Donus: basariyla gonderilen parca sayisi (0 .. items.Count). Cagiran 0 ise
+        // orijinali yollayabilir; 0 < n < Count ise parcalarin bir kismi zaten kabloya
+        // cikmistir: orijinal YENIDEN GONDERILMEZ, eksik kismi istemcinin TCP'si yeniden
+        // iletir (yeniden iletilen paket motordan yine gecer ve yeniden bolunur).
+        public static int SendUntilFailure<T>(IList<T> items, Func<T, bool> send)
+        {
+            if (items == null || send == null) return 0;
+            int n = 0;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (!send(items[i])) break;
+                n++;
+            }
+            return n;
+        }
+
         // Paketi, verilen yuk-ici pozisyonlarda birden fazla gecerli TCP
         // segmentine bol. 'addr' her segment icin kopyalanir ve saglama
         // toplamlari WinDivert yardimcisi ile yeniden hesaplanir.
